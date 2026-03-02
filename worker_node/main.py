@@ -178,7 +178,7 @@ async def lfss_upload_task(state: GlobalState, config: GlobalConfig):
                         image_filename = f"{config.lfss_upload_dir}{exec_res['sample_id']}.{file_extension}"
                         record_filename = f"{config.lfss_upload_dir}{exec_res['sample_id']}.json"
 
-                        await asyncio.to_thread(lfss_client.put, image_filename, img_data.transport_data, conflict = 'overwrite')
+                        await asyncio.to_thread(lfss_client.put, image_filename, img_data.data, conflict = 'overwrite')
                         if full_record is not None:
                             await asyncio.to_thread(lfss_client.put_json, record_filename, full_record, conflict = 'overwrite')     # type: ignore
 

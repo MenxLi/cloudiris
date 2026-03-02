@@ -1,4 +1,6 @@
 
+source ../venv/bin/activate
+
 pip install -r requirements.txt
 
 # check current ip address
@@ -28,3 +30,7 @@ systemctl daemon-reload
 systemctl enable frps
 systemctl start frps
 echo "FRP server started successfully!"
+
+ufw allow 7000/udp
+ufw reload
+echo "Allowed UDP port 7000 through the firewall for FRP server communication."
