@@ -1,0 +1,5 @@
+typer
+lfss
+tqdm
+httpx
+pillow

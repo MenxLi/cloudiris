@@ -1,0 +1,7 @@
+fastapi[standard]
+typer
+dask
+tqdm
+pyarrow
+psutil
+aiosqlite
