@@ -1,7 +1,6 @@
 import torch.multiprocessing as mp
 mp.set_start_method('spawn', force=True)
 
-import os
 import time
 import torch
 import asyncio
@@ -15,7 +14,9 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request, Depends
 from stateful_pool import SPool, SWorker
 
+from fastapi.responses import JSONResponse
 assert torch.cuda.is_available(), "CUDA is not available. Please check your environment."
+import typer
 
 class ModelWorker(SWorker):
 
@@ -64,10 +65,10 @@ class ViTL16_224(ViTForImageClassification):
 
 MODEL_PATH = "/workspace/limengxun/Code/d_crawler/data/VITL16-224"
 WEIGHTS_PATH = "/workspace/limengxun/Code/d_crawler/data/model_ViTL16_224_3.pth"
-def load_model(weights_path=WEIGHTS_PATH, device=torch.device("cuda")):
+def load_model(device=torch.device("cuda")):
     model = ViTL16_224.from_pretrained(MODEL_PATH, ignore_mismatched_sizes=True)
     model.classifier = nn.Linear(model.classifier.in_features, 1)
-    state_dict = torch.load(weights_path, map_location=device, weights_only=True)
+    state_dict = torch.load(WEIGHTS_PATH, map_location=device, weights_only=True)
     new_state_dict = {k.replace("module.", ""): v for k, v in state_dict.items()}
     new_state_dict = {k.replace("model.", ""): v for k, v in new_state_dict.items()}
     model.load_state_dict(new_state_dict)
@@ -75,7 +76,6 @@ def load_model(weights_path=WEIGHTS_PATH, device=torch.device("cuda")):
     print(f"Using {device} for inference.")
     model = model.to(device)
     model.eval()
-    # 编译模型以提升推理性能 (PyTorch 2.0+)
     print("Compiling model... (首次加载需 10-30 秒)")
     model = torch.compile(model, mode="default")
     print("Model compiled!")
@@ -124,11 +124,18 @@ async def entrypoint(
         start += l
     results = await POOL.async_execute(image_bytes_list)
     print(f"Processed batch of {len(image_bytes_list)} images.")
-    return {"result": results}
+    return JSONResponse(content = results)
 
-if __name__ == '__main__':
+
+typer_app = typer.Typer()
+
+@typer_app.command()
+def main(
+    host: str = typer.Option("localhost", envvar="JUDGE_HOST", help="Host to listen on"),
+    port: int = typer.Option(8001, envvar="JUDGE_PORT", help="Port to listen on"),
+):
     import uvicorn
-    import os
-    port = int(os.getenv("JUDGE_PORT", "8001"))
-    host = os.getenv("JUDGE_HOST", "0.0.0.0")
     uvicorn.run(app, host=host, port=port)
+
+if __name__ == "__main__":
+    typer_app()

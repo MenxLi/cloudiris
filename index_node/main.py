@@ -73,7 +73,12 @@ class ResultDatabase:
 async def lifespan(app: FastAPI):
     app.state.reader = ParquetReader(GLOBAL_CONFIG.data_path)
     app.state.result_db = ResultDatabase(GLOBAL_CONFIG.result_path)
-    app.state.bar = tqdm(total=app.state.reader.n_rows(), desc="Indexing progress")
+    app.state.bar = tqdm(
+        total=app.state.reader.n_rows(), 
+        desc="Indexing progress", 
+        unit="rec", 
+        unit_scale=True,
+    )
     await app.state.result_db.init()
     flush_task_id = asyncio.create_task(app.state.result_db.periodic_flush())
     yield
@@ -86,7 +91,7 @@ app = FastAPI(lifespan=lifespan)
 async def log_non_200_responses(request: Request, call_next):
     response = await call_next(request)
     if response.status_code != 200:
-        rich.print(f"Request: {request.method} {request.url} | Status: {response.status_code} | Response: {response.body.decode()}")
+        rich.print(f"Request: {request.method} {request.url} ({response.status_code})" )
     return response
 
 @app.get("/next")

@@ -20,6 +20,12 @@ class GlobalState:
     judge_pending_queue: asyncio.Queue[FetchResultWImage] = asyncio.Queue(maxsize=1024)
     lfss_upload_queue: asyncio.Queue[FetchResultWImage] = asyncio.Queue(maxsize=1024)
 
+    def print_queue_capacity(self):
+        percent = []
+        for q in [self.image_record_queue, self.fetch_res_queue, self.result_pending_queue, self.judge_pending_queue, self.lfss_upload_queue]:
+            percent.append(f"{q.qsize()}/{q.maxsize} ({q.qsize()/q.maxsize:.1%})")
+        rich.print(f"Queue capacities: {percent[0]} | {percent[1]} | {percent[2]} | {percent[3]} | {percent[4]}")
+
 @dataclass
 class GlobalConfig:
     n_index_workers: int = 2
@@ -38,8 +44,7 @@ class GlobalConfig:
     result_upload_wait_timeout: float = 5.0
 
     n_lfss_upload_workers: int = 2
-    lfss_upload_dir: str = "limengxun/tmp/test-worker/"
-
+    lfss_upload_dir: str = "d_crawler/images/"
 
 async def index_task(state: GlobalState, config: GlobalConfig):
     n_failed = 0
@@ -57,7 +62,7 @@ async def index_task(state: GlobalState, config: GlobalConfig):
                 await asyncio.sleep(min(2 ** n_failed, 60))  # Exponential backoff with a max of 60 seconds
 
 _fetch_success_rate = 0.5
-_fetch_success_next_print = 100
+_fetch_success_next_print = 256
 async def fetch_task(state: GlobalState, _: GlobalConfig):
     _fetch_success_ma_alpha = 0.95
     async with httpx.AsyncClient() as client:
@@ -203,7 +208,13 @@ async def main():
         tasks.append(asyncio.create_task(result_upload_task(state, config)))
     for _ in range(config.n_lfss_upload_workers):
         tasks.append(asyncio.create_task(lfss_upload_task(state, config)))
-    
+
+    async def print_queue_status():
+        while True:
+            state.print_queue_capacity()
+            await asyncio.sleep(10)
+
+    tasks.append(asyncio.create_task(print_queue_status()))
     await asyncio.gather(*tasks)
 
 if __name__ == "__main__":

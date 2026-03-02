@@ -1,1 +1,6 @@
-{}
+{
+    "n_index_workers": 2,
+    "n_judge_workers": 2,
+    "n_fetch_workers": 128,
+    "n_result_upload_workers": 4
+}
