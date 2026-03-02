@@ -4,20 +4,31 @@ from io import BytesIO
 from PIL import Image
 from .protocol import ImageData, ExecuteResult
 
+# no raise, error code: 
+# -1: HTTP request failed, 
+# -2: Image processing failed (e.g. invalid image, too large dimensions, etc.)
 async def fetch_image(
     client: httpx.AsyncClient,
     sample_id: str,
     url: str
     ) -> tuple[ExecuteResult, Optional[ImageData]]:
-    response = await client.get(url)
+    try:
+        response = await client.get(url, follow_redirects=True, timeout=10.0)
+    except Exception as e:
+        return ExecuteResult(
+            sample_id=sample_id,
+            success=False,
+            code=-1,
+            message=f"HTTP request failed: {str(e)}"
+        ), None
+
     if response.status_code <200 or response.status_code >= 300:
         return ExecuteResult(
             sample_id=sample_id,
             success=False,
             code=response.status_code,
-            message=f"Failed to fetch image: {response.text}"
+            message=f"Failed to fetch image: {response.text[:1024]}"
         ), None
-    
 
     def process_image(response: httpx.Response) -> ImageData:
         data = response.content
@@ -39,7 +50,7 @@ async def fetch_image(
         transport_data = output_buffer.getvalue()
         return ImageData(
             mime_type=header_content,
-            raw_data=data,
+            data=data,
             transport_data=transport_data
         )
 
@@ -56,7 +67,22 @@ async def fetch_image(
         return ExecuteResult(
             sample_id=sample_id,
             success=False,
-            code=-1,
+            code=-2,
             message=f"Error processing image: {str(e)}"
         ), None
     
+def image_extension_from_mime(mime_type: str) -> str:
+    if mime_type == "image/jpeg":
+        return "jpg"
+    elif mime_type == "image/png":
+        return "png"
+    elif mime_type == "image/gif":
+        return "gif"
+    elif mime_type == "image/webp":
+        return "webp"
+    elif mime_type == "image/bmp":
+        return "bmp"
+    elif mime_type == "image/tiff":
+        return "tiff"
+    else:
+        return "unknown"

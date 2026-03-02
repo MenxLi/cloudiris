@@ -1,17 +1,15 @@
-import os
-os.environ['OMP_NUM_THREADS'] = '4'
+import torch.multiprocessing as mp
+mp.set_start_method('spawn', force=True)
 
+import os
 import time
-import uuid
 import torch
+import asyncio
 import torch.nn as nn
-from queue import Queue
-from threading import Thread
-from torchvision import models, transforms
+from torchvision import transforms
 from PIL import Image
 from io import BytesIO
 from transformers import ViTForImageClassification
-from torchvision.transforms.functional import normalize, resize
 
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request, Depends
@@ -27,6 +25,7 @@ class ModelWorker(SWorker):
     def spawn(self, gpu_id: int):
         self.device = torch.device(f"cuda:{gpu_id}")
         self.model = load_model(device=self.device)
+        print(f"Worker spawned on GPU {gpu_id}")
 
     def execute(self, image_bytes_list: list[bytes]) -> list[bool]:
         return batch_inference(self.device, self.model, image_bytes_list)
@@ -36,8 +35,7 @@ POOL = SPool(ModelWorker, queue_size = 100)
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     print("Loading model...")
-    for i in range(torch.cuda.device_count()):
-        POOL.spawn(gpu_id=i)
+    asyncio.gather(*[POOL.async_spawn(gpu_id=i) for i in range(torch.cuda.device_count())])
     print("Model loaded.")
     yield
     POOL.shutdown()
@@ -64,8 +62,10 @@ class ViTL16_224(ViTForImageClassification):
         logits = self.classifier(outputs.last_hidden_state[:, 0])
         return logits
 
-def load_model(weights_path='/workspace/wuzhixing/image_capture/frpc/model_ViTL16_224_3.pth', device=torch.device("cuda")):
-    model = ViTL16_224.from_pretrained("/workspace/wuzhixing/image_capture/ViTL16-224", ignore_mismatched_sizes=True)
+MODEL_PATH = "/workspace/limengxun/Code/d_crawler/data/VITL16-224"
+WEIGHTS_PATH = "/workspace/limengxun/Code/d_crawler/data/model_ViTL16_224_3.pth"
+def load_model(weights_path=WEIGHTS_PATH, device=torch.device("cuda")):
+    model = ViTL16_224.from_pretrained(MODEL_PATH, ignore_mismatched_sizes=True)
     model.classifier = nn.Linear(model.classifier.in_features, 1)
     state_dict = torch.load(weights_path, map_location=device, weights_only=True)
     new_state_dict = {k.replace("module.", ""): v for k, v in state_dict.items()}
@@ -83,14 +83,12 @@ def load_model(weights_path='/workspace/wuzhixing/image_capture/frpc/model_ViTL1
 
 
 def batch_inference(device, model, image_bytes_list: list[bytes]) -> list[bool]:
-    # 预处理所有图片
     images = []
     for image_bytes in image_bytes_list:
         blob_io = BytesIO(image_bytes)
         image = Image.open(blob_io).convert('RGB')
         images.append(image)
 
-    # 转换为张量并批次推理
     with torch.no_grad():
         tensors = []
         for img in images:
@@ -113,7 +111,7 @@ async def get_body(request: Request):
     return await request.body()
 
 @app.post("/judge-batch")
-def entrypoint(
+async def entrypoint(
     length: str,
     body: bytes = Depends(get_body)
     ):
@@ -124,12 +122,13 @@ def entrypoint(
     for l in length_sp:
         image_bytes_list.append(body[start:start+l])
         start += l
-    results = POOL.execute(image_bytes_list)
+    results = await POOL.async_execute(image_bytes_list)
+    print(f"Processed batch of {len(image_bytes_list)} images.")
     return {"result": results}
 
 if __name__ == '__main__':
     import uvicorn
     import os
-    port = int(os.getenv("JUDGE_PORT", "8080"))
+    port = int(os.getenv("JUDGE_PORT", "8001"))
     host = os.getenv("JUDGE_HOST", "0.0.0.0")
-    uvicorn.run("judge:app", host=host, port=port)
+    uvicorn.run(app, host=host, port=port)

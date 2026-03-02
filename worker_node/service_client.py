@@ -4,7 +4,7 @@ from httpx import AsyncClient
 from .protocol import ExecuteResult, ImageRecordSimple, ImageRecordFull
 
 class IndexClient:
-    def __init__(self, client: AsyncClient, index_service_url: str):
+    def __init__(self, client: AsyncClient, index_service_url: str = "http://localhost:8000"):
         self.client = client
         self.index_service_url = index_service_url
     
@@ -22,19 +22,19 @@ class IndexClient:
         response.raise_for_status()
         return response.json()
     
-    async def post_result(self, result: ExecuteResult):
-        url = urljoin(self.index_service_url, "/result")
-        response = await self.client.post(url, json=result)
+    async def post_results(self, result: list[ExecuteResult]):
+        url = urljoin(self.index_service_url, "/results")
+        response = await self.client.post(url, json={"results": result})
         response.raise_for_status()
 
 class JudgeClient:
-    def __init__(self, client: AsyncClient, judge_service_url: str):
+    def __init__(self, client: AsyncClient, judge_service_url: str = "http://localhost:8001"):
         self.client = client
         self.judge_service_url = judge_service_url
     
     async def classify(self, image_bytes: list[bytes]) -> list[bool]:
         bytes_len = [len(b) for b in image_bytes]
-        url = urljoin(self.judge_service_url, "/judge-batch?lengths=" + ",".join(map(str, bytes_len)))
+        url = urljoin(self.judge_service_url, "/judge-batch?length=" + ",".join(map(str, bytes_len)))
         response = await self.client.post(url, content=b"".join(image_bytes))
         response.raise_for_status()
         return response.json()

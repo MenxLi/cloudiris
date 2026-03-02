@@ -1,5 +1,5 @@
-typer
 lfss
 tqdm
 httpx
 pillow
+rich

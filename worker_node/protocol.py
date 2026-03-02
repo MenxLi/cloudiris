@@ -17,5 +17,5 @@ class ExecuteResult(TypedDict):
 @dataclass
 class ImageData:
     mime_type: str
-    raw_data: bytes
+    data: bytes
     transport_data: bytes

@@ -44,6 +44,8 @@ class ParquetReader:
                     "nsfw": row['nsfw'],
                     "aesthetic_score": row['aesthetic_score']
                 }
+                for k, v in data.items():
+                    data[k] = str(v)
                 self._iter_index += 1
                 yield data
     
