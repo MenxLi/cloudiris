@@ -2,6 +2,7 @@ import httpx
 from typing import Optional
 from io import BytesIO
 from PIL import Image
+import asyncio
 from .protocol import ImageData, ExecuteResult
 
 # no raise, error code: 
@@ -55,7 +56,7 @@ async def fetch_image(
         )
 
     try:
-        image_data = process_image(response)
+        image_data = await asyncio.to_thread(process_image, response)
         return ExecuteResult(
             sample_id=sample_id,
             success=True,

@@ -1,6 +1,6 @@
 export LFSS_DATA_DIR="d_crawler/worker/"
 
-for file in main.py image_fetcher.py protocol.py service_client.py requirements.txt config.json; do
+for file in main.py image_fetcher.py protocol.py service_client.py requirements.txt config.py config.json; do
     lfss upload worker_node/$file ${LFSS_DATA_DIR} --conflict "overwrite"
 done
 
