@@ -32,6 +32,7 @@ class ModelWorker(SWorker):
         return batch_inference(self.device, self.model, image_bytes_list)
 
 POOL = SPool(ModelWorker, queue_size = 100)
+POSITIVE_PROB_THRESHOLD = 0.4
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -98,7 +99,7 @@ def batch_inference(device, model, image_bytes_list: list[bytes]) -> list[bool]:
 
         batch = torch.stack(tensors, dim=0)  # (batch, C, H, W)
         outputs = model(batch)  # (batch, 1)
-        labels = (outputs > 0.5).float().cpu().numpy().flatten()
+        labels = (outputs > POSITIVE_PROB_THRESHOLD).float().cpu().numpy().flatten()
     return [bool(label) for label in labels]
 
 transform = transforms.Compose([
@@ -133,8 +134,11 @@ typer_app = typer.Typer()
 def main(
     host: str = typer.Option("localhost", envvar="JUDGE_HOST", help="Host to listen on"),
     port: int = typer.Option(8001, envvar="JUDGE_PORT", help="Port to listen on"),
+    positive_threshold: float = typer.Option(0.4, envvar="POSITIVE_THRESHOLD", help="Threshold for classifying an image as positive")
 ):
     import uvicorn
+    global POSITIVE_PROB_THRESHOLD
+    POSITIVE_PROB_THRESHOLD = positive_threshold
     uvicorn.run(app, host=host, port=port)
 
 if __name__ == "__main__":

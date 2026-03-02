@@ -3,18 +3,18 @@ import os, json
 
 @dataclass
 class GlobalConfig:
-    n_index_workers: int = 2
+    n_index_workers: int = 1
     index_service_url: str = "http://localhost:8000"
     index_batch_size: int = 64
 
     n_fetch_workers: int = 32
 
-    n_judge_workers: int = 2
+    n_judge_workers: int = 1
     judge_service_url: str = "http://localhost:8001"
     judge_batch_size: int = 16
     judge_wait_timeout: float = 5.0
 
-    n_result_upload_workers: int = 2
+    n_result_upload_workers: int = 1
     result_upload_batch_size: int = 32
     result_upload_wait_timeout: float = 5.0
 

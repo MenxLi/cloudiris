@@ -44,7 +44,7 @@ def build_state(config: GlobalConfig) -> GlobalState:
 async def http_client_context():
     limits = httpx.Limits(max_connections=32, max_keepalive_connections=16)
     timeout = httpx.Timeout(connect=5.0, read=10.0, write=10.0, pool=5.0)
-    async with httpx.AsyncClient(limits=limits, timeout=timeout) as client:
+    async with httpx.AsyncClient(limits=limits, timeout=timeout, follow_redirects=True) as client:
         yield client
 
 # this is the hot path for judge_node, we want to minimize latency here
