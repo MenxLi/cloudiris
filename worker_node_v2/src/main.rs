@@ -132,10 +132,15 @@ fn pct(v: usize, max: usize) -> f64 {
     (v as f64 / max as f64) * 100.0
 }
 
-// make first 3 failures wait for 1s, then double the wait time for each subsequent failure, up to 60s
 fn backoff_secs(mut n_failed: u32) -> u64 {
+    // first failure instant retry
+    if n_failed == 0 || n_failed == 1 {
+        return 0;
+    }
+    // first 3 failures wait for 1s,
     let mut secs = 1u64;
     n_failed = if n_failed < 3 { 0 } else { n_failed - 3 };
+    // then double the wait time for each subsequent failure, up to 60s
     for _ in 0..n_failed {
         secs = secs.saturating_mul(2);
         if secs >= 60 {
