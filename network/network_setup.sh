@@ -22,6 +22,11 @@ systemctl enable frps
 systemctl start frps
 echo "FRP server started successfully!"
 
+# check if have ufw, if not, install it
+if ! command -v ufw &> /dev/null; then
+    apt install ufw -y
+fi
+
 ufw allow 7000/udp  # FRP
 ufw deny 8000/tcp
 ufw deny 8001/tcp

@@ -14,3 +14,5 @@ lfss upload data/frp/frps ${LFSS_DATA_DIR}frp/frps --conflict "overwrite"
 lfss upload network/network_setup.sh ${LFSS_DATA_DIR}network_setup.sh --conflict "overwrite"
 
 lfss upload worker_download.sh ${LFSS_DATA_DIR} --conflict "overwrite" --permission "public"
+
+echo "Upload completed successfully!"
