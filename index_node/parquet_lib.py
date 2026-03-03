@@ -68,6 +68,29 @@ class ParquetReader:
                     self.cache.popitem(last=False)      # Remove the oldest item
         return r
     
+    async def progress(self, fraction: float) -> int:
+        """
+        Iterate through the dataset until we reach the record at the given timestamp (as a fraction of total rows).
+        """
+        if self._iter is None:
+            self._iter = self.iter_rows()
+            self._iter_index = 0
+        
+        total_rows = self.n_rows()
+        if total_rows == 0:
+            return 0
+        
+        pass_rows = 0
+        while True:
+            try:
+                self._iter.__next__()
+                pass_rows += 1
+                if (float(pass_rows) / total_rows) >= fraction:
+                    break
+            except StopIteration:
+                break
+        return pass_rows
+    
     async def get_record(self, sample_id: str) -> typing.Optional[DataType]:
         async with self._lock:
             if sample_id in self.cache:

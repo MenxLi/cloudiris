@@ -12,7 +12,7 @@ class GlobalConfig:
     n_judge_workers: int = 1
     judge_service_url: str = "http://localhost:8001"
     judge_batch_size: int = 32
-    judge_wait_timeout: float = 5.0
+    judge_wait_timeout: float = 10.0
 
     n_result_upload_workers: int = 1
     result_upload_batch_size: int = 32
@@ -21,12 +21,12 @@ class GlobalConfig:
     n_lfss_upload_workers: int = 2
     lfss_upload_dir: str = "d_crawler/images/"
 
-    image_record_queue_size: int = 512
-    result_pending_queue_size: int = 512
-    judge_pending_queue_size: int = 256
-    lfss_upload_queue_size: int = 256
+    image_record_queue_size: int = 256
+    result_pending_queue_size: int = 128
+    judge_pending_queue_size: int = 128
+    lfss_upload_queue_size: int = 64
 
-    index_high_watermark: float = 0.8
+    index_high_watermark: float = 0.7
     index_idle_sleep: float = 0.05
 
 def load_config() -> GlobalConfig:

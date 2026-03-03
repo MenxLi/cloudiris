@@ -31,6 +31,8 @@ systemctl enable frps
 systemctl start frps
 echo "FRP server started successfully!"
 
-ufw allow 7000/udp
+ufw allow 7000/udp  # FRP
+ufw deny 8000/tcp
+ufw deny 8001/tcp
 ufw reload
-echo "Allowed UDP port 7000 through the firewall for FRP server communication."
+echo "Firewall rules updated: allowed UDP port 7000 for FRP, denied TCP ports 8000 and 8001 for security."

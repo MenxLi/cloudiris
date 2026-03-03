@@ -3,16 +3,16 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from dataclasses import dataclass
 import typer
-import aiosqlite
 import asyncio
+import psutil
 
 from contextlib import asynccontextmanager
-from asyncio import Lock
 from pathlib import Path
 from tqdm import tqdm
 import rich
 
 from .parquet_lib import ParquetReader
+from .result_db import ResultDatabase, ExecuteResult
 
 @dataclass
 class Config:
@@ -20,67 +20,30 @@ class Config:
     port: int
     data_path: Path
     result_path: Path
+    start_from: float   # Optional fraction to start indexing from, default to 0.0 (the beginning of the dataset)
+
 GLOBAL_CONFIG: Config
-
-class ExecuteResult(BaseModel):
-    sample_id: str
-    success: bool
-    code: int
-    message: str
-
-class ResultDatabase:
-    def __init__(self, database_path: Path, buffer_size: int = 10000):
-        self._database_path = database_path
-        self._buffer: list[ExecuteResult] = []
-        self._buffer_size = buffer_size
-        self._lock = Lock()
-    
-    async def periodic_flush(self, interval: float = 60.0):
-        while True:
-            await asyncio.sleep(interval)
-            await self.flush()
-    
-    async def init(self):
-        self._database_path.parent.mkdir(exist_ok=True)
-        async with aiosqlite.connect(self._database_path) as db:
-            await db.execute("""
-                CREATE TABLE IF NOT EXISTS results (
-                    sample_id TEXT PRIMARY KEY,
-                    success BOOLEAN,
-                    code INTEGER,
-                    message TEXT
-                )
-            """)
-            await db.commit()
-
-    async def save_result(self, result: ExecuteResult):
-        async with self._lock:
-            self._buffer.append(result)
-
-            if len(self._buffer) >= self._buffer_size:
-                await self.flush()
-        
-    async def flush(self):
-        print(f"Flushing {len(self._buffer)} results to database...")
-        async with aiosqlite.connect(self._database_path) as db:
-            # disable transaction for faster inserts
-            await db.execute("PRAGMA journal_mode = OFF;")
-            await db.executemany("""
-                INSERT OR REPLACE INTO results (sample_id, success, code, message) VALUES (?, ?, ?, ?)
-            """, [(r.sample_id, r.success, r.code, r.message) for r in self._buffer])
-            await db.commit()
-            self._buffer.clear()
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    app.state.reader = ParquetReader(GLOBAL_CONFIG.data_path)
-    app.state.result_db = ResultDatabase(GLOBAL_CONFIG.result_path)
-    app.state.bar = tqdm(
-        total=app.state.reader.n_rows(), 
+    reader = ParquetReader(GLOBAL_CONFIG.data_path)
+    bar = tqdm(
+        total=reader.n_rows(), 
         desc="Indexing progress", 
         unit="rec", 
         unit_scale=True,
     )
+
+    if GLOBAL_CONFIG.start_from > 0.0:
+        rich.print(f"Seeking to {GLOBAL_CONFIG.start_from:.2%} of the dataset...")
+        start_index = await reader.progress(GLOBAL_CONFIG.start_from)
+        bar.update(start_index)
+        rich.print(f"Starting from {GLOBAL_CONFIG.start_from:.2%} ({start_index} records)")
+
+    app.state.bar = bar
+    app.state.reader = reader
+    app.state.result_db = ResultDatabase(GLOBAL_CONFIG.result_path)
+
     await app.state.result_db.init()
     flush_task_id = asyncio.create_task(app.state.result_db.periodic_flush())
     yield
@@ -88,7 +51,12 @@ async def lifespan(app: FastAPI):
     await app.state.result_db.flush()
     print("Server is shutting down, flushed results to database.")
 
-app = FastAPI(lifespan=lifespan)
+app = FastAPI(
+    lifespan=lifespan, 
+    docs_url=None,
+    redoc_url=None,
+    )
+
 @app.middleware("http")
 async def log_non_200_responses(request: Request, call_next):
     response = await call_next(request)
@@ -117,9 +85,10 @@ class ExecuteResultRequest(BaseModel):
 @app.post("/results")
 async def post_result(request: ExecuteResultRequest):
     result_db: ResultDatabase = app.state.result_db
-    for result in request.results:
-        await result_db.save_result(result)
-    app.state.bar.update(len(request.results))
+    res_len = len(request.results)
+    await result_db.save_results(request.results)
+    app.state.bar.update(res_len)
+    app.state.bar.set_postfix({"MEM": f"{psutil.Process().memory_info().rss / 1024**2:.2f} MB"})
     return JSONResponse(content={"status": "success"})
 
 typer_app = typer.Typer()
@@ -129,10 +98,11 @@ def main(
     port: int = 8000,
     data_path: Path = Path("/workspace/limengxun-remote/laion-2b-multi/part-00001-fc82da14-99c9-4ff6-ab6a-ac853ac82819-c000.snappy.parquet"),
     result_path: Path = Path("./data/results.db"),
+    start_from: float = 0.0,
 ):
     import uvicorn
-    global GLOBAL_CONFIG
-    GLOBAL_CONFIG = Config(host, port, data_path, result_path)
+    global GLOBAL_CONFIG, app
+    GLOBAL_CONFIG = Config(host, port, data_path, result_path, start_from)
     uvicorn.run(app, host=host, port=port, access_log=False)
 
 if __name__ == "__main__":
