@@ -6,6 +6,7 @@ class GlobalConfig:
     n_index_workers: int = 1
     index_service_url: str = "http://localhost:8000"
     index_batch_size: int = 64
+    index_idle_sleep: float = 0.1
 
     n_fetch_workers: int = 64
 
@@ -25,9 +26,6 @@ class GlobalConfig:
     result_pending_queue_size: int = 128
     judge_pending_queue_size: int = 128
     lfss_upload_queue_size: int = 64
-
-    index_high_watermark: float = 0.7
-    index_idle_sleep: float = 0.05
 
 def load_config() -> GlobalConfig:
     __this_dir = os.path.dirname(os.path.abspath(__file__))

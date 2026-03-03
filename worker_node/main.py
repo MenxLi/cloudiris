@@ -53,13 +53,8 @@ async def index_task(client: httpx.AsyncClient, state: GlobalState, config: Glob
     index_client = IndexClient(client, config.index_service_url)
     while True:
         try:
-            queue_fill_ratio = state.image_record_queue.qsize() / state.image_record_queue.maxsize
-            if queue_fill_ratio >= config.index_high_watermark:
-                await asyncio.sleep(config.index_idle_sleep)
-                continue
-
             free_slots = state.image_record_queue.maxsize - state.image_record_queue.qsize()
-            if free_slots <= 0:
+            if free_slots <= config.index_batch_size // 2:
                 await asyncio.sleep(config.index_idle_sleep)
                 continue
 
