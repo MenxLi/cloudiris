@@ -63,6 +63,8 @@ class ResultDatabase:
     async def flush(self):
         print(f"Flushing {len(self._buffer)} results to database...")
         async with aiosqlite.connect(self._database_path) as db:
+            # disable transaction for faster inserts
+            await db.execute("PRAGMA journal_mode = OFF;")
             await db.executemany("""
                 INSERT OR REPLACE INTO results (sample_id, success, code, message) VALUES (?, ?, ?, ?)
             """, [(r.sample_id, r.success, r.code, r.message) for r in self._buffer])
