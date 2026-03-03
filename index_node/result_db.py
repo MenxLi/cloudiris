@@ -15,11 +15,14 @@ class ResultDatabase:
         self._buffer: list[ExecuteResult] = []
         self._buffer_size = buffer_size
         self._lock = asyncio.Lock()
-    
+        self._last_flush_time = asyncio.get_event_loop().time()
+        self._flush_idle_interval = 5.0
+
     async def periodic_flush(self, interval: float = 60.0):
         while True:
-            await asyncio.sleep(interval)
-            await self.flush()
+            await asyncio.sleep(self._flush_idle_interval)
+            if asyncio.get_event_loop().time() - self._last_flush_time >= interval:
+                await self.flush()
     
     async def init(self):
         self._database_path.parent.mkdir(exist_ok=True)
@@ -52,6 +55,7 @@ class ResultDatabase:
             """, [(r.sample_id, r.success, r.code, r.message) for r in self._buffer])
             await db.commit()
             self._buffer.clear()
+            self._last_flush_time = asyncio.get_event_loop().time()
 
 
 class ResultDatabaseReplicated:
@@ -69,7 +73,8 @@ class ResultDatabaseReplicated:
         self._save_index = (self._save_index + 1) % len(self._databases)
     
     async def flush_all(self):
-        await asyncio.gather(*(db.flush() for db in self._databases))
+        for db in self._databases:
+            await db.flush()
     
-    async def periodic_flush_all(self, interval: float = 120.0):
+    async def periodic_flush_all(self, interval: float = 120.0) -> list[asyncio.Task]:
         return [asyncio.create_task(db.periodic_flush(interval)) for db in self._databases]

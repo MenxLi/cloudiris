@@ -49,9 +49,10 @@ async def lifespan(app: FastAPI):
         )
 
     await app.state.result_db.init()
-    flush_task_id = asyncio.create_task(app.state.result_db.periodic_flush_all())
+    flush_task_ids = await app.state.result_db.periodic_flush_all()
     yield
-    flush_task_id.cancel()
+    for task_id in flush_task_ids:
+        task_id.cancel()
     await app.state.result_db.flush_all()
     print("Server is shutting down, flushed results to database.")
 

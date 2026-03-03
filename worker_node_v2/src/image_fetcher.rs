@@ -1,13 +1,27 @@
 use crate::protocol::{ExecuteResult, ImageData};
 use bytes::Bytes;
 use image::{DynamicImage, GenericImageView, ImageFormat};
+use reqwest::header::{ACCEPT, ACCEPT_LANGUAGE, CACHE_CONTROL, PRAGMA, USER_AGENT};
 use reqwest::{Client, StatusCode};
 use std::io::Cursor;
 
 pub type FetchResult = (ExecuteResult, Option<ImageData>);
 
+const BROWSER_USER_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
+const BROWSER_ACCEPT: &str = "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8";
+const BROWSER_ACCEPT_LANGUAGE: &str = "en-US,en;q=0.9";
+
 pub async fn fetch_image(client: &Client, sample_id: &str, source_url: &str) -> FetchResult {
-    let response = match client.get(source_url).send().await {
+    let response = match client
+        .get(source_url)
+        .header(USER_AGENT, BROWSER_USER_AGENT)
+        .header(ACCEPT, BROWSER_ACCEPT)
+        .header(ACCEPT_LANGUAGE, BROWSER_ACCEPT_LANGUAGE)
+        .header(CACHE_CONTROL, "no-cache")
+        .header(PRAGMA, "no-cache")
+        .send()
+        .await
+    {
         Ok(resp) => resp,
         Err(err) => {
             return (
@@ -53,7 +67,10 @@ pub async fn fetch_image(client: &Client, sample_id: &str, source_url: &str) -> 
                 code: i32::from(status.as_u16()),
                 message: format!(
                     "Failed to fetch image: {}",
-                    String::from_utf8_lossy(&body).chars().take(1024).collect::<String>()
+                    String::from_utf8_lossy(&body)
+                        .chars()
+                        .take(1024)
+                        .collect::<String>()
                 ),
             },
             None,
@@ -120,7 +137,12 @@ fn process_image(data: Bytes, mime_type: String) -> anyhow::Result<ImageData> {
 }
 
 pub fn image_extension_from_mime(mime_type: &str) -> &'static str {
-    let mime = mime_type.split(';').next().unwrap_or("").trim().to_ascii_lowercase();
+    let mime = mime_type
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
     match mime.as_str() {
         "image/jpeg" => "jpg",
         "image/png" => "png",
