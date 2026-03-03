@@ -29,7 +29,7 @@ class ExecuteResult(BaseModel):
     message: str
 
 class ResultDatabase:
-    def __init__(self, database_path: Path, buffer_size: int = 1000):
+    def __init__(self, database_path: Path, buffer_size: int = 10000):
         self._database_path = database_path
         self._buffer: list[ExecuteResult] = []
         self._buffer_size = buffer_size

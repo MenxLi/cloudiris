@@ -139,6 +139,7 @@ def main(
     import uvicorn
     global POSITIVE_PROB_THRESHOLD
     POSITIVE_PROB_THRESHOLD = positive_threshold
+    print("============ Using positive threshold: ", POSITIVE_PROB_THRESHOLD, " ============")
     uvicorn.run(app, host=host, port=port)
 
 if __name__ == "__main__":

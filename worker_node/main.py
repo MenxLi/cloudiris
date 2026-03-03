@@ -93,7 +93,7 @@ async def fetch_task(state: GlobalState, _: GlobalConfig):
             _fetch_success_rate = _fetch_success_ma_alpha * _fetch_success_rate + (1 - _fetch_success_ma_alpha) * (1.0 if img_data is not None else 0.0)
             _fetch_success_next_print -= 1
             if _fetch_success_next_print <= 0:
-                rich.print(f"Fetch success rate: {_fetch_success_rate:.2%}")
+                rich.print(f"[{_process_id()}] Fetch success rate: {_fetch_success_rate:.2%}")
                 _fetch_success_next_print = 100
             # visualize end ==========
 
@@ -131,7 +131,7 @@ async def result_upload_task(state: GlobalState, config: GlobalConfig):
 async def judge_task(state: GlobalState, config: GlobalConfig):
     n_failed = 0
     batch: list[FetchResultWImage] = []
-    async with httpx.AsyncClient() as client:
+    async with http_client_context() as client:
         judge_client = JudgeClient(client, config.judge_service_url)
         while True:
             try:
@@ -165,7 +165,7 @@ async def judge_task(state: GlobalState, config: GlobalConfig):
 async def lfss_upload_task(state: GlobalState, config: GlobalConfig):
     n_failed = 0
     with Client().session() as lfss_client: 
-        async with httpx.AsyncClient() as httpx_client:
+        async with http_client_context() as httpx_client:
             index_client = IndexClient(httpx_client, config.index_service_url)
             while True:
                 exec_res, img_data = await state.lfss_upload_queue.get()
@@ -223,7 +223,7 @@ if __name__ == "__main__":
     import argparse
 
     parser = argparse.ArgumentParser(description="Worker node for distributed crawler")
-    parser.add_argument("-j", "--jobs", type=int, default=4, help="Number of parallel processes to run")
+    parser.add_argument("-j", "--jobs", type=int, default=8, help="Number of parallel processes to run")
     args = parser.parse_args()
 
     procs = [
