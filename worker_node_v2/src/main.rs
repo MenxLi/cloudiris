@@ -22,12 +22,19 @@ use tracing::{error, info, warn};
 type FetchResultWithImage = (ExecuteResult, ImageData);
 
 #[derive(Debug, Parser)]
-#[command(name = "worker_node_v2", about = "Rust worker node for distributed crawler")]
+#[command(
+    name = "worker_node_v2",
+    about = "Rust worker node for distributed crawler"
+)]
 struct Args {
     #[arg(short, long, value_name = "FILE")]
     config: Option<String>,
 
-    #[arg(long, value_name = "FILTER", help = "Tracing filter, e.g. worker_node_v2=info")]
+    #[arg(
+        long,
+        value_name = "FILTER",
+        help = "Tracing filter, e.g. worker_node_v2=info"
+    )]
     log: Option<String>,
 }
 
@@ -93,11 +100,27 @@ impl GlobalState {
         let q3 = Self::queue_len(&self.judge_pending_len);
         let q4 = Self::queue_len(&self.lfss_upload_len);
         info!(
-            img = format!("{q1}/{} ({:.1}%)", self.image_record_cap, pct(q1, self.image_record_cap)),
-            res = format!("{q2}/{} ({:.1}%)", self.result_pending_cap, pct(q2, self.result_pending_cap)),
-            jdg = format!("{q3}/{} ({:.1}%)", self.judge_pending_cap, pct(q3, self.judge_pending_cap)),
-            upl = format!("{q4}/{} ({:.1}%)", self.lfss_upload_cap, pct(q4, self.lfss_upload_cap)),
-            "queue capacities", 
+            img = format!(
+                "{q1}/{} ({:.1}%)",
+                self.image_record_cap,
+                pct(q1, self.image_record_cap)
+            ),
+            res = format!(
+                "{q2}/{} ({:.1}%)",
+                self.result_pending_cap,
+                pct(q2, self.result_pending_cap)
+            ),
+            jdg = format!(
+                "{q3}/{} ({:.1}%)",
+                self.judge_pending_cap,
+                pct(q3, self.judge_pending_cap)
+            ),
+            upl = format!(
+                "{q4}/{} ({:.1}%)",
+                self.lfss_upload_cap,
+                pct(q4, self.lfss_upload_cap)
+            ),
+            "queue capacities",
         );
     }
 }
@@ -173,7 +196,9 @@ async fn index_task(client: Client, state: GlobalState, config: Arc<GlobalConfig
         match index_client.get_next(fetch_count).await {
             Ok(records) => {
                 for record in records {
-                    if let Err(err) = queue_send(&state.image_record_tx, &state.image_record_len, record).await {
+                    if let Err(err) =
+                        queue_send(&state.image_record_tx, &state.image_record_len, record).await
+                    {
                         warn!(error = %err, "image record queue closed");
                         return;
                     }
@@ -203,15 +228,27 @@ async fn fetch_task(client: Client, state: GlobalState, config: Arc<GlobalConfig
             return;
         };
 
-        let (exec_res, img_data) = fetch_image(&client, &record.sample_id, &record.url).await;
+        let (exec_res, img_data) = fetch_image(&client, &record).await;
         if let Some(img) = img_data {
-            if let Err(err) = queue_send(&state.judge_pending_tx, &state.judge_pending_len, (exec_res, img)).await {
+            if let Err(err) = queue_send(
+                &state.judge_pending_tx,
+                &state.judge_pending_len,
+                (exec_res, img),
+            )
+            .await
+            {
                 warn!(error = %err, "judge pending queue closed");
                 return;
             }
             success_rate = alpha * success_rate + (1.0 - alpha);
         } else {
-            if let Err(err) = queue_send(&state.result_pending_tx, &state.result_pending_len, exec_res).await {
+            if let Err(err) = queue_send(
+                &state.result_pending_tx,
+                &state.result_pending_len,
+                exec_res,
+            )
+            .await
+            {
                 warn!(error = %err, "result pending queue closed");
                 return;
             }
@@ -341,7 +378,12 @@ async fn judge_task(client: Client, state: GlobalState, config: Arc<GlobalConfig
 
                 for ((exec_res, img_data), is_valid) in batch.drain(..).zip(classifications) {
                     let send_res = if !is_valid {
-                        queue_send(&state.result_pending_tx, &state.result_pending_len, exec_res).await
+                        queue_send(
+                            &state.result_pending_tx,
+                            &state.result_pending_len,
+                            exec_res,
+                        )
+                        .await
                     } else {
                         queue_send(
                             &state.lfss_upload_tx,
@@ -397,7 +439,9 @@ async fn lfss_upload_task(client: Client, state: GlobalState, config: Arc<Global
 
     let mut n_failed = 0u32;
     loop {
-        let Some((exec_res, img_data)) = queue_recv(&state.lfss_upload_rx, &state.lfss_upload_len).await else {
+        let Some((exec_res, img_data)) =
+            queue_recv(&state.lfss_upload_rx, &state.lfss_upload_len).await
+        else {
             warn!("lfss upload queue closed");
             return;
         };
@@ -405,14 +449,19 @@ async fn lfss_upload_task(client: Client, state: GlobalState, config: Arc<Global
         loop {
             let file_extension = image_extension_from_mime(&img_data.mime_type);
             let image_filename = format!(
-                "{}{}.{}",
-                config.lfss_upload_dir, exec_res.sample_id, file_extension
+                "{}{}/{}.{}",
+                config.lfss_upload_dir, exec_res.chunk_id, exec_res.sample_id, file_extension
             );
-            let record_filename = format!("{}{}.json", config.lfss_upload_dir, exec_res.sample_id);
+            let record_filename = format!(
+                "{}{}/{}.json",
+                config.lfss_upload_dir, exec_res.chunk_id, exec_res.sample_id
+            );
 
             let run = async {
                 let full_record = index_client.get_record(&exec_res.sample_id).await?;
-                lfss_client.put(&image_filename, &img_data.data, "overwrite").await?;
+                lfss_client
+                    .put(&image_filename, &img_data.data, "overwrite")
+                    .await?;
                 if let Some(record) = full_record.as_ref() {
                     lfss_client
                         .put_json(&record_filename, record, "overwrite")

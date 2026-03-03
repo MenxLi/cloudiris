@@ -1,4 +1,4 @@
-use crate::protocol::{ExecuteResult, ImageData};
+use crate::protocol::{ExecuteResult, ImageData, ImageRecordSimple};
 use bytes::Bytes;
 use image::{DynamicImage, GenericImageView, ImageFormat};
 use reqwest::header::{ACCEPT, ACCEPT_LANGUAGE, CACHE_CONTROL, PRAGMA, USER_AGENT};
@@ -11,9 +11,9 @@ const BROWSER_USER_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/53
 const BROWSER_ACCEPT: &str = "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8";
 const BROWSER_ACCEPT_LANGUAGE: &str = "en-US,en;q=0.9";
 
-pub async fn fetch_image(client: &Client, sample_id: &str, source_url: &str) -> FetchResult {
+pub async fn fetch_image(client: &Client, record: &ImageRecordSimple) -> FetchResult {
     let response = match client
-        .get(source_url)
+        .get(&record.url)
         .header(USER_AGENT, BROWSER_USER_AGENT)
         .header(ACCEPT, BROWSER_ACCEPT)
         .header(ACCEPT_LANGUAGE, BROWSER_ACCEPT_LANGUAGE)
@@ -26,7 +26,8 @@ pub async fn fetch_image(client: &Client, sample_id: &str, source_url: &str) -> 
         Err(err) => {
             return (
                 ExecuteResult {
-                    sample_id: sample_id.to_string(),
+                    chunk_id: record.chunk_id.clone(),
+                    sample_id: record.sample_id.clone(),
                     success: false,
                     code: -1,
                     message: format!("HTTP request failed: {err}"),
@@ -49,7 +50,8 @@ pub async fn fetch_image(client: &Client, sample_id: &str, source_url: &str) -> 
         Err(err) => {
             return (
                 ExecuteResult {
-                    sample_id: sample_id.to_string(),
+                    chunk_id: record.chunk_id.clone(),
+                    sample_id: record.sample_id.clone(),
                     success: false,
                     code: -1,
                     message: format!("HTTP body read failed: {err}"),
@@ -62,7 +64,8 @@ pub async fn fetch_image(client: &Client, sample_id: &str, source_url: &str) -> 
     if !(StatusCode::OK..StatusCode::MULTIPLE_CHOICES).contains(&status) {
         return (
             ExecuteResult {
-                sample_id: sample_id.to_string(),
+                chunk_id: record.chunk_id.clone(),
+                sample_id: record.sample_id.clone(),
                 success: false,
                 code: i32::from(status.as_u16()),
                 message: format!(
@@ -80,7 +83,8 @@ pub async fn fetch_image(client: &Client, sample_id: &str, source_url: &str) -> 
     match tokio::task::spawn_blocking(move || process_image(body, mime_type)).await {
         Ok(Ok(image_data)) => (
             ExecuteResult {
-                sample_id: sample_id.to_string(),
+                chunk_id: record.chunk_id.clone(),
+                sample_id: record.sample_id.clone(),
                 success: true,
                 code: 0,
                 message: String::new(),
@@ -89,7 +93,8 @@ pub async fn fetch_image(client: &Client, sample_id: &str, source_url: &str) -> 
         ),
         Ok(Err(err)) => (
             ExecuteResult {
-                sample_id: sample_id.to_string(),
+                chunk_id: record.chunk_id.clone(),
+                sample_id: record.sample_id.clone(),
                 success: false,
                 code: -2,
                 message: format!("Error processing image: {err}"),
@@ -98,7 +103,8 @@ pub async fn fetch_image(client: &Client, sample_id: &str, source_url: &str) -> 
         ),
         Err(err) => (
             ExecuteResult {
-                sample_id: sample_id.to_string(),
+                chunk_id: record.chunk_id.clone(),
+                sample_id: record.sample_id.clone(),
                 success: false,
                 code: -2,
                 message: format!("Image processing task failed: {err}"),

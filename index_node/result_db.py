@@ -4,6 +4,7 @@ import asyncio
 from pydantic import BaseModel
 
 class ExecuteResult(BaseModel):
+    chunk_id: str
     sample_id: str
     success: bool
     code: int
@@ -47,7 +48,7 @@ class ResultDatabase:
     async def flush(self):
         if not self._buffer:
             return
-        print(f"Flushing {len(self._buffer)} results to database...")
+        # print(f"Flushing {len(self._buffer)} results to database...")
         async with aiosqlite.connect(self._database_path) as db:
             await db.execute("PRAGMA journal_mode = MEMORY")
             await db.executemany("""
@@ -78,3 +79,28 @@ class ResultDatabaseReplicated:
     
     async def periodic_flush_all(self, interval: float = 120.0) -> list[asyncio.Task]:
         return [asyncio.create_task(db.periodic_flush(interval)) for db in self._databases]
+    
+    async def merge_to_single_db(self, target_path: Path, remove_source: bool = False):
+        print(f"Merging replicated databases into single database at {target_path}...")
+        await self.flush_all()   # make sure all buffers are flushed before merging
+
+        target_db = ResultDatabase(target_path)
+        await target_db.init()
+
+        for db in self._databases:
+            async with aiosqlite.connect(db._database_path) as source_conn:
+                async with source_conn.execute("SELECT sample_id, success, code, message FROM results") as cursor:
+                    batch = []
+                    async for row in cursor:
+                        batch.append(ExecuteResult(chunk_id="", sample_id=row[0], success=bool(row[1]), code=row[2], message=row[3]))
+                        if len(batch) >= 1000:
+                            await target_db.save_results(batch)
+                            batch.clear()
+                    if batch:
+                        await target_db.save_results(batch)
+
+            if remove_source:
+                db._database_path.unlink()
+
+        await target_db.flush()
+        print("Merging completed.")
