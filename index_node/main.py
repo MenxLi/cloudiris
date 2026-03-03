@@ -20,6 +20,7 @@ class Config:
     port: int
     data_path: Path
     result_path: Path
+    result_buffer_size: int
     start_from: float   # Optional fraction to start indexing from, default to 0.0 (the beginning of the dataset)
 
 GLOBAL_CONFIG: Config
@@ -42,7 +43,10 @@ async def lifespan(app: FastAPI):
 
     app.state.bar = bar
     app.state.reader = reader
-    app.state.result_db = ResultDatabase(GLOBAL_CONFIG.result_path)
+    app.state.result_db = ResultDatabase(
+        GLOBAL_CONFIG.result_path, 
+        buffer_size = GLOBAL_CONFIG.result_buffer_size
+        )
 
     await app.state.result_db.init()
     flush_task_id = asyncio.create_task(app.state.result_db.periodic_flush())
@@ -98,11 +102,16 @@ def main(
     port: int = 8000,
     data_path: Path = Path("/workspace/limengxun-remote/laion-2b-multi/part-00001-fc82da14-99c9-4ff6-ab6a-ac853ac82819-c000.snappy.parquet"),
     result_path: Path = Path("./data/results.db"),
+    result_buffer_size: int = 10000,
     start_from: float = 0.0,
 ):
     import uvicorn
     global GLOBAL_CONFIG, app
-    GLOBAL_CONFIG = Config(host, port, data_path, result_path, start_from)
+    GLOBAL_CONFIG = Config(
+        host, port, data_path, 
+        result_path, result_buffer_size, 
+        start_from=start_from
+        )
     uvicorn.run(app, host=host, port=port, access_log=False)
 
 if __name__ == "__main__":
