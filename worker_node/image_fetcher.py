@@ -41,10 +41,13 @@ async def fetch_image(
         
         image = image.convert("RGB")
 
+        image_area = image.size[0] * image.size[1]
+        if image_area < 64 * 64:
+            raise ValueError("Image dimensions too small")
+
         # resize ahead to save bandwidth
-        max_side = max(image.size)
-        if max_side > 224:
-            image = image.resize((224, 224))
+        if image_area > 224 * 224:
+            image = image.resize((224, 224), resample=Image.Resampling.BILINEAR)
         
         output_buffer = BytesIO()
         image.save(output_buffer, format="JPEG")
@@ -56,7 +59,7 @@ async def fetch_image(
         )
 
     try:
-        image_data = await asyncio.to_thread(process_image, response)
+        image_data = process_image(response) # cpu-bound, no need to yield control
         return ExecuteResult(
             sample_id=sample_id,
             success=True,
