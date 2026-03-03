@@ -88,6 +88,7 @@ class ResultDatabaseReplicated:
         await target_db.init()
 
         for db in self._databases:
+            print(f"Merging from source database: {db._database_path}...")
             async with aiosqlite.connect(db._database_path) as source_conn:
                 async with source_conn.execute("SELECT sample_id, success, code, message FROM results") as cursor:
                     batch = []
