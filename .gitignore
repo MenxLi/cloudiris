@@ -2,3 +2,6 @@ __pycache__
 .vscode
 data
 test
+
+target
+Cargo.lock
