@@ -42,6 +42,8 @@ class ResultDatabase:
                 await self.flush()
         
     async def flush(self):
+        if not self._buffer:
+            return
         print(f"Flushing {len(self._buffer)} results to database...")
         async with aiosqlite.connect(self._database_path) as db:
             await db.execute("PRAGMA journal_mode = MEMORY")
@@ -50,3 +52,24 @@ class ResultDatabase:
             """, [(r.sample_id, r.success, r.code, r.message) for r in self._buffer])
             await db.commit()
             self._buffer.clear()
+
+
+class ResultDatabaseReplicated:
+    def __init__(self, database_paths: list[Path], buffer_size: int = 10000):
+        self._databases = [ResultDatabase(path, buffer_size) for path in database_paths]
+        self._save_index = 0
+    
+    async def init(self):
+        await asyncio.gather(*(db.init() for db in self._databases))
+    
+    async def save_results(self, results: list[ExecuteResult]):
+        # load balance by round-robin across multiple databases
+        db = self._databases[self._save_index]
+        await db.save_results(results)
+        self._save_index = (self._save_index + 1) % len(self._databases)
+    
+    async def flush_all(self):
+        await asyncio.gather(*(db.flush() for db in self._databases))
+    
+    async def periodic_flush_all(self, interval: float = 120.0):
+        return [asyncio.create_task(db.periodic_flush(interval)) for db in self._databases]

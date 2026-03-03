@@ -12,7 +12,7 @@ from tqdm import tqdm
 import rich
 
 from .parquet_lib import ParquetReader
-from .result_db import ResultDatabase, ExecuteResult
+from .result_db import ResultDatabaseReplicated, ExecuteResult
 
 @dataclass
 class Config:
@@ -43,16 +43,16 @@ async def lifespan(app: FastAPI):
 
     app.state.bar = bar
     app.state.reader = reader
-    app.state.result_db = ResultDatabase(
-        GLOBAL_CONFIG.result_path, 
+    app.state.result_db = ResultDatabaseReplicated(
+        [GLOBAL_CONFIG.result_path] * 3,    # 3 replication
         buffer_size = GLOBAL_CONFIG.result_buffer_size
         )
 
     await app.state.result_db.init()
-    flush_task_id = asyncio.create_task(app.state.result_db.periodic_flush())
+    flush_task_id = asyncio.create_task(app.state.result_db.periodic_flush_all())
     yield
     flush_task_id.cancel()
-    await app.state.result_db.flush()
+    await app.state.result_db.flush_all()
     print("Server is shutting down, flushed results to database.")
 
 app = FastAPI(
@@ -88,7 +88,7 @@ class ExecuteResultRequest(BaseModel):
 
 @app.post("/results")
 async def post_result(request: ExecuteResultRequest):
-    result_db: ResultDatabase = app.state.result_db
+    result_db: ResultDatabaseReplicated = app.state.result_db
     res_len = len(request.results)
     await result_db.save_results(request.results)
     app.state.bar.update(res_len)
