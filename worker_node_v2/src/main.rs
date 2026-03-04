@@ -133,13 +133,9 @@ fn pct(v: usize, max: usize) -> f64 {
 }
 
 fn backoff_secs(mut n_failed: u32) -> u64 {
-    // first failure instant retry
-    if n_failed == 0 || n_failed == 1 {
-        return 0;
-    }
-    // first 3 failures wait for 1s,
+    // first 2 failures wait for 1s,
     let mut secs = 1u64;
-    n_failed = if n_failed < 3 { 0 } else { n_failed - 3 };
+    n_failed = if n_failed < 3 { 0 } else { n_failed - 2 };
     // then double the wait time for each subsequent failure, up to 60s
     for _ in 0..n_failed {
         secs = secs.saturating_mul(2);
@@ -524,7 +520,7 @@ async fn main() -> anyhow::Result<()> {
     let log_filter = args
         .log
         .or_else(|| std::env::var("RUST_LOG").ok())
-        .unwrap_or_else(|| "worker_node_v2=info".to_string());
+        .unwrap_or_else(|| "worker_node=info".to_string());
 
     tracing_subscriber::fmt()
         .with_env_filter(log_filter)

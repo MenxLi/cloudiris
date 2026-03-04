@@ -1,4 +1,5 @@
 use serde::Deserialize;
+use std::env::current_exe;
 use std::{fs, path::PathBuf};
 
 #[derive(Debug, Clone, Deserialize)]
@@ -50,9 +51,9 @@ impl Default for GlobalConfig {
             n_lfss_upload_workers: 2,
             lfss_upload_dir: "d_crawler/images/".to_string(),
             image_record_queue_size: 128,
-            result_pending_queue_size: 96,
-            judge_pending_queue_size: 64,
-            lfss_upload_queue_size: 32,
+            result_pending_queue_size: 64,
+            judge_pending_queue_size: 48,
+            lfss_upload_queue_size: 16,
             queue_print_interval_secs: 5,
             fetch_stats_interval: 100,
         }
@@ -63,12 +64,10 @@ pub fn load_config(path_override: Option<&str>) -> anyhow::Result<GlobalConfig> 
     let path = if let Some(path) = path_override {
         PathBuf::from(path)
     } else {
-        let local = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("config.json");
-        if local.exists() {
-            local
-        } else {
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../worker_node/config.json")
-        }
+        PathBuf::from(current_exe()?)
+            .parent()
+            .unwrap()
+            .join("config.json")
     };
 
     if !path.exists() {

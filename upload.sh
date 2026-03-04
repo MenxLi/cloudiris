@@ -7,7 +7,8 @@ export LFSS_DATA_DIR="d_crawler/worker/"
     # lfss upload $file ${LFSS_DATA_DIR} --conflict "overwrite"
 # done
 
-lfss upload worker_node_v2/target/release/worker_node_v2 ${LFSS_DATA_DIR}worker_node_v2 --conflict "overwrite"
+lfss upload worker_node_v2/target/release/worker_node_v2 ${LFSS_DATA_DIR} --conflict "overwrite"
+lfss upload worker_node_v2/run.py ${LFSS_DATA_DIR} --conflict "overwrite"
 
 lfss upload data/frp/frps.toml ${LFSS_DATA_DIR}frp/frps.toml --conflict "overwrite"
 lfss upload data/frp/frps ${LFSS_DATA_DIR}frp/frps --conflict "overwrite"

@@ -1,22 +1,18 @@
 use crate::protocol::{ExecuteResult, ImageData, ImageRecordSimple};
 use bytes::Bytes;
 use image::{DynamicImage, GenericImageView, ImageFormat};
-use reqwest::header::{ACCEPT, ACCEPT_LANGUAGE, CACHE_CONTROL, PRAGMA, USER_AGENT};
+use reqwest::header::{CACHE_CONTROL, PRAGMA, USER_AGENT};
 use reqwest::{Client, StatusCode};
 use std::io::Cursor;
 
 pub type FetchResult = (ExecuteResult, Option<ImageData>);
 
 const BROWSER_USER_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
-const BROWSER_ACCEPT: &str = "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8";
-const BROWSER_ACCEPT_LANGUAGE: &str = "en-US,en;q=0.9";
 
 pub async fn fetch_image(client: &Client, record: &ImageRecordSimple) -> FetchResult {
     let response = match client
         .get(&record.url)
         .header(USER_AGENT, BROWSER_USER_AGENT)
-        .header(ACCEPT, BROWSER_ACCEPT)
-        .header(ACCEPT_LANGUAGE, BROWSER_ACCEPT_LANGUAGE)
         .header(CACHE_CONTROL, "no-cache")
         .header(PRAGMA, "no-cache")
         .send()
@@ -114,11 +110,11 @@ pub async fn fetch_image(client: &Client, record: &ImageRecordSimple) -> FetchRe
     }
 }
 
-fn process_image(data: Bytes, mime_type: String) -> anyhow::Result<ImageData> {
+fn process_image(mut data: Bytes, mut mime_type: String) -> anyhow::Result<ImageData> {
     let mut image = image::load_from_memory(&data)?;
 
     let (w, h) = image.dimensions();
-    if w.max(h) > 10_000 {
+    if w.max(h) > 6_000 {
         anyhow::bail!("Image dimensions are too large");
     }
 
@@ -134,6 +130,14 @@ fn process_image(data: Bytes, mime_type: String) -> anyhow::Result<ImageData> {
 
     let mut encoded = Vec::new();
     image.write_to(&mut Cursor::new(&mut encoded), ImageFormat::Jpeg)?;
+
+    if mime_type.is_empty() || !mime_type.starts_with("image/") {
+        // try to save as png if no mime type provided
+        mime_type = "image/png".to_string();
+        let mut buffer = Vec::new();
+        image.write_to(&mut Cursor::new(&mut buffer), ImageFormat::Png)?;
+        data = Bytes::from(buffer);
+    }
 
     Ok(ImageData {
         mime_type,

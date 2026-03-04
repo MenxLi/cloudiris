@@ -62,7 +62,7 @@ async def lifespan(app: FastAPI):
     for task_id in flush_task_ids:
         task_id.cancel()
     await app.state.result_db.flush_all()
-    await app.state.result_db.merge_to_single_db(GLOBAL_CONFIG.result_path, remove_source=True)
+    # await app.state.result_db.merge_to_single_db(GLOBAL_CONFIG.result_path, remove_source=True)
     print("Server is shutting down, flushed results to database.")
 
 app = FastAPI(
@@ -93,13 +93,13 @@ async def get_next(count: int = 1):
     if not simplified_records:
         # exit for ochestrator to start a new index_node
         NO_MORE_RECORDS_FLAG = True
-        print("No more records to process, waiting for 30 seconds before shutdown...")
+        print("No more records to process, waiting for 60 seconds before shutdown...")
         # save a finish flag file to signal the orchestrator
         with open(GLOBAL_CONFIG.result_path.parent / (GLOBAL_CONFIG.result_path.stem + "_finished.flag"), "w") as f:
             f.write("finished")
         if not SHUTDOWN_SCHEDULED:
             SHUTDOWN_SCHEDULED = True
-            await asyncio.sleep(30)
+            await asyncio.sleep(60)
             print("Exiting...")
             os.kill(os.getpid(), signal.SIGTERM)
 
