@@ -5,3 +5,5 @@ test
 
 target
 Cargo.lock
+
+*.secret.sh

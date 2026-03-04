@@ -23,7 +23,7 @@ type FetchResultWithImage = (ExecuteResult, ImageData);
 
 #[derive(Debug, Parser)]
 #[command(
-    name = "worker_node_v2",
+    name = "agent_node",
     about = "Rust worker node for distributed crawler"
 )]
 struct Args {
@@ -33,7 +33,7 @@ struct Args {
     #[arg(
         long,
         value_name = "FILTER",
-        help = "Tracing filter, e.g. worker_node_v2=info"
+        help = "Tracing filter, e.g. agent_node=info"
     )]
     log: Option<String>,
 }
@@ -509,7 +509,7 @@ async fn main() -> anyhow::Result<()> {
     let log_filter = args
         .log
         .or_else(|| std::env::var("RUST_LOG").ok())
-        .unwrap_or_else(|| "worker_node=info".to_string());
+        .unwrap_or_else(|| "agent_node=info".to_string());
 
     tracing_subscriber::fmt()
         .with_env_filter(log_filter)
@@ -542,7 +542,7 @@ async fn main() -> anyhow::Result<()> {
         n_judge_workers = config.n_judge_workers,
         n_result_upload_workers = config.n_result_upload_workers,
         n_lfss_upload_workers = config.n_lfss_upload_workers,
-        "worker node started"
+        "agent node started"
     );
 
     let mut tasks = Vec::new();
