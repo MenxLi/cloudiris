@@ -1,3 +1,4 @@
+import signal
 import subprocess
 from pathlib import Path
 
@@ -24,7 +25,14 @@ def start_index(
     print(f"Starting index node with command: {' '.join(cmd)}")
 
     # blocking call, will run until the index node is stopped
-    subprocess.run(cmd, check=True)
+    try:
+        subprocess.run(cmd, check=True)
+        # skip sigterm
+    except subprocess.CalledProcessError as e:
+        if e.returncode == -signal.SIGTERM:
+            print(f"Index node for {parquet_path} terminated gracefully.")
+        else:
+            print(f"Index node for {parquet_path} exited with error: {e}")
 
 if __name__ == "__main__":
     parquet_dir = Path("/workspace/limengxun-remote/laion-2b-multi/")

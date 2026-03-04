@@ -29,6 +29,18 @@ GLOBAL_CONFIG: Config
 NO_MORE_RECORDS_FLAG = False
 SHUTDOWN_SCHEDULED = False
 
+@dataclass
+class SuccessRateMA:
+    alpha_per_req: float = 0.0002
+    rate: float = 0.5
+
+    def update(self, new_rate: float, weight: int = 1):
+        alpha = self.alpha_per_req * weight
+        self.rate = (1 - alpha) * self.rate + alpha * new_rate
+    
+    def get(self):
+        return self.rate
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     reader = ParquetReader(GLOBAL_CONFIG.data_path)
@@ -55,6 +67,7 @@ async def lifespan(app: FastAPI):
         db_replicate_paths,
         buffer_size = GLOBAL_CONFIG.result_buffer_size
         )
+    app.state.success_rate_ma = SuccessRateMA()
 
     await app.state.result_db.init()
     flush_task_ids = await app.state.result_db.periodic_flush_all()
@@ -120,12 +133,15 @@ class ExecuteResultRequest(BaseModel):
 async def post_result(request: ExecuteResultRequest):
     result_db: ResultDatabaseReplicated = app.state.result_db
     res_len = len(request.results)
-    await result_db.save_results(request.results)
+    success_rate = sum(r.success for r in request.results) / res_len if res_len > 0 else 0.0
+    app.state.success_rate_ma.update(success_rate, res_len)
     app.state.bar.update(res_len)
     app.state.bar.set_postfix({
         "CHUNK": request.results[0].chunk_id if res_len > 0 else "N/A",
-        "MEM": f"{psutil.Process().memory_info().rss / 1024**2:.2f} MB"
+        "MEM": f"{psutil.Process().memory_info().rss / 1024**2:.2f} MB",
+        "SUCCESS_RATE": f"{app.state.success_rate_ma.get():.2f}"
         })
+    await result_db.save_results(request.results)
     return JSONResponse(content={"status": "success"})
 
 typer_app = typer.Typer()

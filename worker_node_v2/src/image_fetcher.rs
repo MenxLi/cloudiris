@@ -1,7 +1,7 @@
 use crate::protocol::{ExecuteResult, ImageData, ImageRecordSimple};
 use bytes::Bytes;
 use image::{DynamicImage, GenericImageView, ImageFormat};
-use reqwest::header::{CACHE_CONTROL, PRAGMA, USER_AGENT};
+use reqwest::header::USER_AGENT;
 use reqwest::{Client, StatusCode};
 use std::io::Cursor;
 
@@ -13,8 +13,6 @@ pub async fn fetch_image(client: &Client, record: &ImageRecordSimple) -> FetchRe
     let response = match client
         .get(&record.url)
         .header(USER_AGENT, BROWSER_USER_AGENT)
-        .header(CACHE_CONTROL, "no-cache")
-        .header(PRAGMA, "no-cache")
         .send()
         .await
     {

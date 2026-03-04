@@ -503,17 +503,6 @@ async fn print_queue_status_task(state: GlobalState, interval: Duration) {
     }
 }
 
-fn build_http_client() -> anyhow::Result<Client> {
-    Ok(Client::builder()
-        .connect_timeout(Duration::from_secs(5))
-        .timeout(Duration::from_secs(10))
-        .pool_idle_timeout(Duration::from_secs(30))
-        .pool_max_idle_per_host(64)
-        .tcp_keepalive(Duration::from_secs(30))
-        .redirect(Policy::limited(10))
-        .build()?)
-}
-
 #[tokio::main(flavor = "multi_thread")]
 async fn main() -> anyhow::Result<()> {
     let args = Args::parse();
@@ -529,7 +518,23 @@ async fn main() -> anyhow::Result<()> {
 
     let config = Arc::new(load_config(args.config.as_deref())?);
     let state = build_state(&config);
-    let client = build_http_client()?;
+
+    let http_client_builder_base = || {
+        Client::builder()
+            .timeout(Duration::from_secs(120))
+            .tcp_keepalive(Duration::from_secs(10))
+            .redirect(Policy::limited(10))
+    };
+    let client_internal = http_client_builder_base()
+        .connect_timeout(Duration::from_secs(10))
+        .pool_idle_timeout(Duration::from_secs(120))
+        .pool_max_idle_per_host(128)
+        .build()?;
+    let client_external = http_client_builder_base()
+        .connect_timeout(Duration::from_secs(5))
+        .pool_idle_timeout(Duration::from_secs(10))
+        .pool_max_idle_per_host(16)
+        .build()?;
 
     info!(
         n_index_workers = config.n_index_workers,
@@ -543,7 +548,7 @@ async fn main() -> anyhow::Result<()> {
     let mut tasks = Vec::new();
 
     for _ in 0..config.n_index_workers {
-        let c = client.clone();
+        let c = client_internal.clone();
         let s = state.clone();
         let cfg = config.clone();
         tasks.push(tokio::spawn(async move {
@@ -552,7 +557,7 @@ async fn main() -> anyhow::Result<()> {
     }
 
     for _ in 0..config.n_fetch_workers {
-        let c = client.clone();
+        let c = client_external.clone();
         let s = state.clone();
         let cfg = config.clone();
         tasks.push(tokio::spawn(async move {
@@ -561,7 +566,7 @@ async fn main() -> anyhow::Result<()> {
     }
 
     for _ in 0..config.n_judge_workers {
-        let c = client.clone();
+        let c = client_internal.clone();
         let s = state.clone();
         let cfg = config.clone();
         tasks.push(tokio::spawn(async move {
@@ -570,7 +575,7 @@ async fn main() -> anyhow::Result<()> {
     }
 
     for _ in 0..config.n_result_upload_workers {
-        let c = client.clone();
+        let c = client_internal.clone();
         let s = state.clone();
         let cfg = config.clone();
         tasks.push(tokio::spawn(async move {
@@ -579,7 +584,7 @@ async fn main() -> anyhow::Result<()> {
     }
 
     for _ in 0..config.n_lfss_upload_workers {
-        let c = client.clone();
+        let c = client_internal.clone();
         let s = state.clone();
         let cfg = config.clone();
         tasks.push(tokio::spawn(async move {
