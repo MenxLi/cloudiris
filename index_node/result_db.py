@@ -18,6 +18,11 @@ class ResultDatabase:
         self._lock = asyncio.Lock()
         self._last_flush_time = asyncio.get_event_loop().time()
         self._flush_idle_interval = 5.0
+        self._is_flushing = False
+    
+    @property
+    def is_flushing(self):
+        return self._is_flushing
 
     async def periodic_flush(self, interval: float = 60.0):
         while True:
@@ -43,35 +48,54 @@ class ResultDatabase:
             self._buffer.extend(results)
 
             if len(self._buffer) >= self._buffer_size:
-                await self.flush()
+                await self._flush_locked()
         
     async def flush(self):
+        async with self._lock:
+            await self._flush_locked()
+
+    async def _flush_locked(self):
         if not self._buffer:
             return
-        # print(f"Flushing {len(self._buffer)} results to database...")
-        async with aiosqlite.connect(self._database_path) as db:
-            await db.execute("PRAGMA journal_mode = MEMORY")
-            await db.executemany("""
-                INSERT OR REPLACE INTO results (sample_id, success, code, message) VALUES (?, ?, ?, ?)
-            """, [(r.sample_id, r.success, r.code, r.message) for r in self._buffer])
-            await db.commit()
-            self._buffer.clear()
-            self._last_flush_time = asyncio.get_event_loop().time()
+        # Keep flush and buffer mutation under one lock to avoid losing late appends.
+        self._is_flushing = True
+        try:
+            async with aiosqlite.connect(self._database_path) as db:
+                await db.execute("PRAGMA journal_mode = MEMORY")
+                await db.executemany("""
+                    INSERT OR REPLACE INTO results (sample_id, success, code, message) VALUES (?, ?, ?, ?)
+                """, [(r.sample_id, r.success, r.code, r.message) for r in self._buffer])
+                await db.commit()
+                self._buffer.clear()
+                self._last_flush_time = asyncio.get_event_loop().time()
+        finally:
+            self._is_flushing = False
 
 
 class ResultDatabaseReplicated:
     def __init__(self, database_paths: list[Path], buffer_size: int = 10000):
         self._databases = [ResultDatabase(path, buffer_size) for path in database_paths]
-        self._save_index = 0
+        self._save_index = -1
+        self._index_lock = asyncio.Lock()
     
     async def init(self):
         await asyncio.gather(*(db.init() for db in self._databases))
     
     async def save_results(self, results: list[ExecuteResult]):
-        # load balance by round-robin across multiple databases
-        db = self._databases[self._save_index]
+        db = await self._pick_database()
         await db.save_results(results)
-        self._save_index = (self._save_index + 1) % len(self._databases)
+
+    async def _pick_database(self) -> ResultDatabase:
+        db_count = len(self._databases)
+        while True:
+            async with self._index_lock:
+                for _ in range(db_count):
+                    self._save_index = (self._save_index + 1) % db_count
+                    candidate = self._databases[self._save_index]
+                    if not candidate.is_flushing:
+                        return candidate
+            # If all replicas are currently flushing, yield so flush tasks can finish.
+            await asyncio.sleep(0)
     
     async def flush_all(self):
         await asyncio.gather(*(db.flush() for db in self._databases))

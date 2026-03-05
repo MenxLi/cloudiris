@@ -49,6 +49,7 @@ async def lifespan(app: FastAPI):
         desc="Indexing progress", 
         unit="rec", 
         unit_scale=True,
+        smoothing=0.1,
     )
 
     if GLOBAL_CONFIG.start_from > 0.0:
@@ -106,13 +107,13 @@ async def get_next(count: int = 1):
     if not simplified_records:
         # exit for ochestrator to start a new index_node
         NO_MORE_RECORDS_FLAG = True
-        print("No more records to process, waiting for 60 seconds before shutdown...")
+        print("No more records to process, waiting for 120 seconds before shutdown...")
         # save a finish flag file to signal the orchestrator
         with open(GLOBAL_CONFIG.result_path.parent / (GLOBAL_CONFIG.result_path.stem + "_finished.flag"), "w") as f:
             f.write("finished")
         if not SHUTDOWN_SCHEDULED:
             SHUTDOWN_SCHEDULED = True
-            await asyncio.sleep(60)
+            await asyncio.sleep(120)
             print("Exiting...")
             os.kill(os.getpid(), signal.SIGTERM)
 
@@ -137,9 +138,9 @@ async def post_result(request: ExecuteResultRequest):
     app.state.success_rate_ma.update(success_rate, res_len)
     app.state.bar.update(res_len)
     app.state.bar.set_postfix({
-        "CHUNK": request.results[0].chunk_id if res_len > 0 else "N/A",
+        "CHUNK": request.results[0].chunk_id[:12] if res_len > 0 else "N/A",
+        "SUCCESS_RATE": f"{app.state.success_rate_ma.get():.2f}", 
         "MEM": f"{psutil.Process().memory_info().rss / 1024**2:.2f} MB",
-        "SUCCESS_RATE": f"{app.state.success_rate_ma.get():.2f}"
         })
     await result_db.save_results(request.results)
     return JSONResponse(content={"status": "success"})

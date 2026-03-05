@@ -39,6 +39,19 @@ pub async fn fetch_image(client: &Client, record: &ImageRecordSimple) -> FetchRe
         .unwrap_or("")
         .to_string();
 
+    if !(StatusCode::OK..StatusCode::MULTIPLE_CHOICES).contains(&status) {
+        return (
+            ExecuteResult {
+                chunk_id: record.chunk_id.clone(),
+                sample_id: record.sample_id.clone(),
+                success: false,
+                code: i32::from(status.as_u16()),
+                message: format!("Status {status}",),
+            },
+            None,
+        );
+    }
+
     let body = match response.bytes().await {
         Ok(bytes) => bytes,
         Err(err) => {
@@ -54,25 +67,6 @@ pub async fn fetch_image(client: &Client, record: &ImageRecordSimple) -> FetchRe
             );
         }
     };
-
-    if !(StatusCode::OK..StatusCode::MULTIPLE_CHOICES).contains(&status) {
-        return (
-            ExecuteResult {
-                chunk_id: record.chunk_id.clone(),
-                sample_id: record.sample_id.clone(),
-                success: false,
-                code: i32::from(status.as_u16()),
-                message: format!(
-                    "Failed to fetch image: {}",
-                    String::from_utf8_lossy(&body)
-                        .chars()
-                        .take(1024)
-                        .collect::<String>()
-                ),
-            },
-            None,
-        );
-    }
 
     match tokio::task::spawn_blocking(move || process_image(body, mime_type)).await {
         Ok(Ok(image_data)) => (
