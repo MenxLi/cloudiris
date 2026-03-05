@@ -15,9 +15,11 @@ from PIL import Image
 from io import BytesIO
 from transformers import ViTForImageClassification
 
+import uvicorn
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request, Depends
 from stateful_pool import SPool, SWorker
+from dataclasses import dataclass
 
 from fastapi.responses import JSONResponse, PlainTextResponse
 import typer
@@ -40,24 +42,37 @@ class FormatWorker(SWorker):
         batch = torch.stack(tensors, dim=0)  # (batch, C, H, W)
         return batch
 
+@dataclass
+class ModelSpawnConfig:
+    gpu_id: int
+    positive_threshold: float
+    model_path: str
+    weights_path: str
+
 class ModelWorker(SWorker):
 
     device: torch.device
     model: "ViTL16_224"
 
-    def spawn(self, gpu_id: int, positive_threshold: float = 0.4):
-        self.device = torch.device(f"cuda:{gpu_id}")
-        self.model = load_model(device=self.device)
-        self.positive_threshold = positive_threshold
-        print(f"Worker spawned on GPU {gpu_id}")
+    def spawn(self, params: ModelSpawnConfig):
+        self.params = params
+        self.device = torch.device(f"cuda:{params.gpu_id}")
+        self.model = load_model(
+            device=self.device, 
+            model_path=params.model_path, 
+            weights_path=params.weights_path
+            )
+        print(f"Worker spawned on GPU {params.gpu_id}")
 
     def execute(self, batch: torch.Tensor) -> list[bool]:
         batch = batch.to(self.device)
         with torch.no_grad():
             outputs = self.model(batch)  # (batch, 1)
-            labels = (outputs > self.positive_threshold).float().cpu().numpy().flatten()
+            labels = (outputs > self.params.positive_threshold).float().cpu().numpy().flatten()
         return [bool(label) for label in labels]
 
+MODEL_PATH = "/workspace/limengxun/Code/d_crawler/data/VITL16-224"
+WEIGHTS_PATH = "/workspace/limengxun/Code/d_crawler/data/model_ViTL16_224_3.pth"
 POSITIVE_PROB_THRESHOLD = 0.4
 PREPROCESS_WORKER_RATIO = 4
 PREPROCESS_POOL = SPool(FormatWorker, queue_size = 100)
@@ -67,7 +82,14 @@ POOL = SPool(ModelWorker, queue_size = 100)
 async def lifespan(app: FastAPI):
     print("Loading model...")
     asyncio.gather(*[
-        POOL.async_spawn(gpu_id=i, positive_threshold=POSITIVE_PROB_THRESHOLD) for i in range(torch.cuda.device_count())
+        POOL.async_spawn(
+            ModelSpawnConfig(
+                gpu_id=i,
+                positive_threshold=POSITIVE_PROB_THRESHOLD,
+                model_path=MODEL_PATH,
+                weights_path=WEIGHTS_PATH,
+            )
+            ) for i in range(torch.cuda.device_count())
         ])
     print("Model loaded.")
     _preprocess_workers = torch.cuda.device_count() * PREPROCESS_WORKER_RATIO
@@ -100,23 +122,21 @@ class ViTL16_224(ViTForImageClassification):
         logits = self.classifier(outputs.last_hidden_state[:, 0])
         return logits
 
-MODEL_PATH = "/workspace/limengxun/Code/d_crawler/data/VITL16-224"
-WEIGHTS_PATH = "/workspace/limengxun/Code/d_crawler/data/model_ViTL16_224_3.pth"
-def load_model(device=torch.device("cuda")):
-    model = ViTL16_224.from_pretrained(MODEL_PATH, ignore_mismatched_sizes=True)
+def load_model(device=torch.device("cuda"), model_path=MODEL_PATH, weights_path=WEIGHTS_PATH) -> ViTL16_224:
+    model = ViTL16_224.from_pretrained(model_path, ignore_mismatched_sizes=True)
     model.classifier = nn.Linear(model.classifier.in_features, 1)
-    state_dict = torch.load(WEIGHTS_PATH, map_location=device, weights_only=True)
+    state_dict = torch.load(weights_path, map_location=device, weights_only=True)
     new_state_dict = {k.replace("module.", ""): v for k, v in state_dict.items()}
     new_state_dict = {k.replace("model.", ""): v for k, v in new_state_dict.items()}
     model.load_state_dict(new_state_dict)
 
     print(f"Using {device} for inference.")
-    model = model.to(device)
+    model = model.to(device)     # type: ignore
     model.eval()
     print("Compiling model... (首次加载需 10-30 秒)")
     model = torch.compile(model, mode="default")
     print("Model compiled!")
-    return model
+    return model    # type: ignore
 
 
 transform = transforms.Compose([
@@ -155,9 +175,19 @@ typer_app = typer.Typer()
 def main(
     host: str = typer.Option("localhost", envvar="JUDGE_HOST", help="Host to listen on"),
     port: int = typer.Option(8001, envvar="JUDGE_PORT", help="Port to listen on"),
+    model_path: str = typer.Option(MODEL_PATH, envvar="MODEL_PATH", help="Path to the ViT model"),
+    weights_path: str = typer.Option(WEIGHTS_PATH, envvar="WEIGHTS_PATH", help="Path to the model weights"),
 ):
-    import uvicorn
-    print("============ Using positive threshold: ", POSITIVE_PROB_THRESHOLD, " ============")
+    global MODEL_PATH, WEIGHTS_PATH, POSITIVE_PROB_THRESHOLD
+    MODEL_PATH = model_path
+    WEIGHTS_PATH = weights_path
+
+    print("============ Using Config ============")
+    print(f"Model path: {MODEL_PATH}")
+    print(f"Weights path: {WEIGHTS_PATH}")
+    print(f"Positive probability threshold: {POSITIVE_PROB_THRESHOLD}")
+    print("====================================")
+
     uvicorn.run(app, host=host, port=port)
 
 if __name__ == "__main__":
