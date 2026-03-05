@@ -1,0 +1,28 @@
+# Default frpcc template.
+# Variables available:
+# - {{ node_ip }}
+# - {{ node_id }}
+# - {{ client_id }}
+# - {{ unique("name") }}
+
+serverAddr = "{{ node_ip }}"
+serverPort = 7000
+auth.method = "token"
+auth.token = "CHANGE_ME"
+transport.protocol = "tcp"
+
+[[proxies]]
+# Explicit composition using both ids.
+name = "ssh-{{ client_id }}-{{ node_id }}"
+type = "tcp"
+localIP = "127.0.0.1"
+localPort = 22
+remotePort = 20022
+
+[[proxies]]
+# Helper form, equivalent to: http-{{ client_id }}-{{ node_id }}
+name = "{{ unique('http') }}"
+type = "tcp"
+localIP = "127.0.0.1"
+localPort = 8080
+remotePort = 28080

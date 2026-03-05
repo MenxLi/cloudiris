@@ -6,4 +6,6 @@ test
 target
 Cargo.lock
 
-*.secret.sh
+dist
+
+*.secret.*
