@@ -9,11 +9,12 @@ chmod 644 /etc/frps.toml
 cat <<EOF > /etc/systemd/system/frps.service
 [Unit]
 Description=FRP Server Service
-After=network.target
+After=network.target syslog.target
+Wants=network.target
 [Service]
 Type=simple
 ExecStart=/usr/local/bin/frps -c /etc/frps.toml
-Restart=on-failure
+Restart=always
 [Install]
 WantedBy=multi-user.target
 EOF

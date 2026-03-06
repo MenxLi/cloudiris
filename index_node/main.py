@@ -4,6 +4,7 @@ from pydantic import BaseModel
 from dataclasses import dataclass
 import typer
 import asyncio
+import contextlib
 import psutil
 import signal, os
 
@@ -75,6 +76,8 @@ async def lifespan(app: FastAPI):
     yield
     for task_id in flush_task_ids:
         task_id.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await asyncio.gather(*flush_task_ids)
     await app.state.result_db.flush_all()
     # await app.state.result_db.merge_to_single_db(GLOBAL_CONFIG.result_path, remove_source=True)
     print("Server is shutting down, flushed results to database.")

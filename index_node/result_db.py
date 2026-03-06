@@ -1,6 +1,7 @@
 from pathlib import Path
 import aiosqlite
 import asyncio
+import time
 from pydantic import BaseModel
 
 class ExecuteResult(BaseModel):
@@ -16,7 +17,9 @@ class ResultDatabase:
         self._buffer: list[ExecuteResult] = []
         self._buffer_size = buffer_size
         self._lock = asyncio.Lock()
-        self._last_flush_time = asyncio.get_event_loop().time()
+        self._flush_done = asyncio.Event()
+        self._flush_done.set()
+        self._last_flush_time = time.monotonic()
         self._flush_idle_interval = 5.0
         self._is_flushing = False
     
@@ -24,14 +27,21 @@ class ResultDatabase:
     def is_flushing(self):
         return self._is_flushing
 
+    @property
+    def buffered_count(self) -> int:
+        return len(self._buffer)
+
+    async def wait_for_flush(self):
+        await self._flush_done.wait()
+
     async def periodic_flush(self, interval: float = 60.0):
         while True:
             await asyncio.sleep(self._flush_idle_interval)
-            if asyncio.get_event_loop().time() - self._last_flush_time >= interval:
+            if time.monotonic() - self._last_flush_time >= interval:
                 await self.flush()
     
     async def init(self):
-        self._database_path.parent.mkdir(exist_ok=True)
+        self._database_path.parent.mkdir(parents=True, exist_ok=True)
         async with aiosqlite.connect(self._database_path) as db:
             await db.execute("""
                 CREATE TABLE IF NOT EXISTS results (
@@ -44,39 +54,90 @@ class ResultDatabase:
             await db.commit()
 
     async def save_results(self, results: list[ExecuteResult]):
+        batch_to_flush: list[ExecuteResult] | None = None
         async with self._lock:
             self._buffer.extend(results)
 
-            if len(self._buffer) >= self._buffer_size:
-                await self._flush_locked()
+            if len(self._buffer) >= self._buffer_size and not self._is_flushing:
+                batch_to_flush = self._start_flush_locked()
+
+        if batch_to_flush is not None:
+            await self._write_batch(batch_to_flush)
         
     async def flush(self):
-        async with self._lock:
-            await self._flush_locked()
+        while True:
+            batch_to_flush: list[ExecuteResult] | None = None
+            wait_for_flush = False
 
-    async def _flush_locked(self):
+            async with self._lock:
+                if self._is_flushing:
+                    wait_for_flush = True
+                else:
+                    batch_to_flush = self._start_flush_locked()
+                    if batch_to_flush is None:
+                        return
+
+            if wait_for_flush:
+                await self._flush_done.wait()
+                continue
+
+            if batch_to_flush is None:
+                continue
+
+            await self._write_batch(batch_to_flush)
+
+    def _start_flush_locked(self) -> list[ExecuteResult] | None:
         if not self._buffer:
-            return
-        # Keep flush and buffer mutation under one lock to avoid losing late appends.
+            return None
+
         self._is_flushing = True
+        self._flush_done.clear()
+        batch = self._buffer
+        self._buffer = []
+        return batch
+
+    async def _write_batch(self, batch: list[ExecuteResult]):
+        flush_started_at = time.monotonic()
         try:
             async with aiosqlite.connect(self._database_path) as db:
                 await db.execute("PRAGMA journal_mode = MEMORY")
                 await db.executemany("""
                     INSERT OR REPLACE INTO results (sample_id, success, code, message) VALUES (?, ?, ?, ?)
-                """, [(r.sample_id, r.success, r.code, r.message) for r in self._buffer])
+                """, [(r.sample_id, r.success, r.code, r.message) for r in batch])
                 await db.commit()
-                self._buffer.clear()
-                self._last_flush_time = asyncio.get_event_loop().time()
-        finally:
-            self._is_flushing = False
+
+            flush_duration = time.monotonic() - flush_started_at
+            if flush_duration >= 2.0:
+                print(
+                    f"[result_db] flush completed path={self._database_path.name} "
+                    f"batch={len(batch)} duration={flush_duration:.2f}s"
+                )
+
+            async with self._lock:
+                self._last_flush_time = time.monotonic()
+                self._is_flushing = False
+                self._flush_done.set()
+        except Exception:
+            flush_duration = time.monotonic() - flush_started_at
+            print(
+                f"[result_db] flush failed path={self._database_path.name} "
+                f"batch={len(batch)} duration={flush_duration:.2f}s"
+            )
+            async with self._lock:
+                self._buffer = batch + self._buffer
+                self._is_flushing = False
+                self._flush_done.set()
+            raise
 
 
 class ResultDatabaseReplicated:
     def __init__(self, database_paths: list[Path], buffer_size: int = 10000):
+        if not database_paths:
+            raise ValueError("database_paths must contain at least one path")
         self._databases = [ResultDatabase(path, buffer_size) for path in database_paths]
         self._save_index = -1
         self._index_lock = asyncio.Lock()
+        self._last_all_flushing_log = 0.0
     
     async def init(self):
         await asyncio.gather(*(db.init() for db in self._databases))
@@ -88,14 +149,30 @@ class ResultDatabaseReplicated:
     async def _pick_database(self) -> ResultDatabase:
         db_count = len(self._databases)
         while True:
+            wait_databases: list[ResultDatabase] = []
             async with self._index_lock:
                 for _ in range(db_count):
                     self._save_index = (self._save_index + 1) % db_count
                     candidate = self._databases[self._save_index]
                     if not candidate.is_flushing:
                         return candidate
-            # If all replicas are currently flushing, yield so flush tasks can finish.
-            await asyncio.sleep(0)
+                    wait_databases.append(candidate)
+
+            now = time.monotonic()
+            if now - self._last_all_flushing_log >= 5.0:
+                self._last_all_flushing_log = now
+                state = ", ".join(
+                    f"{db._database_path.name}:buffer={db.buffered_count}"
+                    for db in wait_databases
+                )
+                print(f"[result_db] all replicas flushing; waiting for availability ({state})")
+
+            wait_tasks = [asyncio.create_task(db.wait_for_flush()) for db in wait_databases]
+            done, pending = await asyncio.wait(wait_tasks, return_when=asyncio.FIRST_COMPLETED)
+            for task in pending:
+                task.cancel()
+            await asyncio.gather(*pending, return_exceptions=True)
+            await asyncio.gather(*done, return_exceptions=True)
     
     async def flush_all(self):
         await asyncio.gather(*(db.flush() for db in self._databases))
