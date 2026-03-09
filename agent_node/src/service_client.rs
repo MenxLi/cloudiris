@@ -1,7 +1,7 @@
 use crate::protocol::{ExecuteResult, ImageRecordFull, ImageRecordSimple};
 use anyhow::{Context, Result};
+use std::collections::HashMap;
 use reqwest::Client;
-use serde::Serialize;
 use url::Url;
 
 #[derive(Clone)]
@@ -36,22 +36,54 @@ impl IndexClient {
         let resp = resp.error_for_status()?;
         Ok(Some(resp.json::<ImageRecordFull>().await?))
     }
+}
 
-    pub async fn post_results(&self, results: &[ExecuteResult]) -> Result<()> {
-        #[derive(Serialize)]
-        struct Body<'a> {
-            results: &'a [ExecuteResult],
+#[derive(Clone)]
+pub struct JournalClient {
+    client: Client,
+    base_url: Url,
+    token: Option<String>,
+}
+
+impl JournalClient {
+    pub fn new(client: Client, journal_service_url: &str, token: Option<String>) -> Result<Self> {
+        Ok(Self {
+            client,
+            base_url: Url::parse(journal_service_url)
+                .with_context(|| format!("invalid journal_service_url: {journal_service_url}"))?,
+            token,
+        })
+    }
+
+    async fn log_result_batch(&self, results: &[&ExecuteResult], chunk_id: &str) -> Result<()> {
+        let url = self.base_url.join(&format!("{}/log_batch", chunk_id))?;
+        let timestamp = chrono::Utc::now().timestamp_millis() as f64 / 1000.0;
+        let data = serde_json::json!({
+            "timestamps": results.iter().map(|_| timestamp).collect::<Vec<_>>(),
+            "levels": results.iter().map(|r| if r.success { "info" } else { "error" }).collect::<Vec<_>>(),
+            "codes": results.iter().map(|r| r.code).collect::<Vec<_>>(),
+            "messages": results.iter().map(|r| format!("{}|{}", r.sample_id, r.message)).collect::<Vec<_>>(),
+        });
+        let mut req = self.client.post(url).json(&data);
+        if let Some(token) = &self.token {
+            req = req.bearer_auth(token);
         }
-        let url = self.base_url.join("results")?;
-        self.client
-            .post(url)
-            .json(&Body { results })
-            .send()
-            .await?
-            .error_for_status()?;
+        req.send().await?.error_for_status()?;
+        Ok(())
+    }
+
+    pub async fn log_results(&self, results: &[ExecuteResult]) -> Result<()> {
+        let mut results_by_chunk: HashMap<&str, Vec<&ExecuteResult>> = HashMap::new();
+        for result in results {
+            results_by_chunk.entry(&result.chunk_id).or_default().push(result);
+        }
+        for (chunk_id, chunk_results) in results_by_chunk {
+            self.log_result_batch(&chunk_results, chunk_id).await?;
+        }
         Ok(())
     }
 }
+
 
 #[derive(Clone)]
 pub struct JudgeClient {

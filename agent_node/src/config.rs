@@ -17,6 +17,7 @@ pub struct GlobalConfig {
     pub judge_batch_size: usize,
     pub judge_wait_timeout_secs: f64,
 
+    pub result_upload_service_url: String,
     pub n_result_upload_workers: usize,
     pub result_upload_batch_size: usize,
     pub result_upload_wait_timeout_secs: f64,
@@ -45,6 +46,7 @@ impl Default for GlobalConfig {
             judge_service_url: "http://localhost:8001".to_string(),
             judge_batch_size: 32,
             judge_wait_timeout_secs: 30.0,
+            result_upload_service_url: "http://localhost:8002".to_string(),
             n_result_upload_workers: 2,
             result_upload_batch_size: 32,
             result_upload_wait_timeout_secs: 30.0,

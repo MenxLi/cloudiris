@@ -31,5 +31,6 @@ fi
 ufw allow 7000/udp  # FRP
 ufw deny 8000/tcp
 ufw deny 8001/tcp
+ufw deny 8002/tcp
 ufw reload
-echo "Firewall rules updated: allowed UDP port 7000 for FRP, denied TCP ports 8000 and 8001 for security."
+echo "Firewall rules updated: allowed UDP port 7000 for FRP, denied TCP ports 8000, 8001, 8002."

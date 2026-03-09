@@ -8,7 +8,7 @@ use crate::config::{GlobalConfig, load_config};
 use crate::image_fetcher::{fetch_image, image_extension_from_mime};
 use crate::lfss_client::LfssClient;
 use crate::protocol::{ExecuteResult, ImageData, ImageRecordSimple};
-use crate::service_client::{IndexClient, JudgeClient};
+use crate::service_client::{IndexClient, JournalClient, JudgeClient};
 use clap::Parser;
 use reqwest::{Client, redirect::Policy};
 use std::sync::{
@@ -274,10 +274,14 @@ async fn fetch_task(client: Client, state: GlobalState, config: Arc<GlobalConfig
 }
 
 async fn result_upload_task(client: Client, state: GlobalState, config: Arc<GlobalConfig>) {
-    let index_client = match IndexClient::new(client, &config.index_service_url) {
+    let journal_client = match JournalClient::new(
+        client, 
+        &config.result_upload_service_url, 
+        std::env::var("LFSS_TOKEN").ok()    // use LFSS_TOKEN for simplicity
+    ) {
         Ok(c) => c,
         Err(err) => {
-            error!(error = %err, "result upload task init failed");
+            error!(error = %err, "result upload task journal client init failed");
             return;
         }
     };
@@ -303,7 +307,7 @@ async fn result_upload_task(client: Client, state: GlobalState, config: Arc<Glob
             continue;
         }
 
-        match index_client.post_results(&batch).await {
+        match journal_client.log_results(&batch).await {
             Ok(()) => {
                 batch.clear();
                 n_failed = 0;
@@ -432,6 +436,17 @@ async fn lfss_upload_task(client: Client, state: GlobalState, config: Arc<Global
             return;
         }
     };
+    let journal_client = match JournalClient::new(
+        client.clone(), 
+        &config.result_upload_service_url, 
+        std::env::var("LFSS_TOKEN").ok()    // use LFSS_TOKEN for simplicity
+    ) {
+        Ok(c) => c,
+        Err(err) => {
+            error!(error = %err, "result upload task journal client init failed");
+            return;
+        }
+    };
     let lfss_client = match LfssClient::from_env(client) {
         Ok(c) => c,
         Err(err) => {
@@ -470,7 +485,7 @@ async fn lfss_upload_task(client: Client, state: GlobalState, config: Arc<Global
                         .put_json(&record_filename, record, "overwrite")
                         .await?;
                 }
-                index_client.post_results(&[exec_res.clone()]).await?;
+                journal_client.log_results(&[exec_res.clone()]).await?;
                 anyhow::Ok(())
             }
             .await;

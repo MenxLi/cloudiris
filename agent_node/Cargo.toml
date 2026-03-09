@@ -6,6 +6,7 @@ edition = "2024"
 [dependencies]
 anyhow = "1"
 bytes = "1"
+chrono = "0.4.44"
 clap = { version = "4", features = ["derive"] }
 image = { version = "0.25", default-features = true, features = ["jpeg", "png", "gif", "webp", "bmp", "tiff"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "gzip", "brotli", "deflate"] }

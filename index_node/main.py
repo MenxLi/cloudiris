@@ -1,10 +1,8 @@
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel
 from dataclasses import dataclass
 import typer
 import asyncio
-import contextlib
 import psutil
 import signal, os
 
@@ -14,7 +12,9 @@ from tqdm import tqdm
 import rich
 
 from .parquet_lib import ParquetReader
-from .result_db import ResultDatabaseReplicated, ExecuteResult
+# import contextlib
+# from pydantic import BaseModel
+# from .result_db import ResultDatabaseReplicated, ExecuteResult
 
 @dataclass
 class Config:
@@ -29,18 +29,6 @@ class Config:
 GLOBAL_CONFIG: Config
 NO_MORE_RECORDS_FLAG = False
 SHUTDOWN_SCHEDULED = False
-
-@dataclass
-class SuccessRateMA:
-    alpha_per_req: float = 0.0002
-    rate: float = 0.5
-
-    def update(self, new_rate: float, weight: int = 1):
-        alpha = self.alpha_per_req * weight
-        self.rate = (1 - alpha) * self.rate + alpha * new_rate
-    
-    def get(self):
-        return self.rate
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -61,24 +49,23 @@ async def lifespan(app: FastAPI):
 
     app.state.bar = bar
     app.state.reader = reader
-    db_replicate_paths = [
-        GLOBAL_CONFIG.result_path.parent / f"{GLOBAL_CONFIG.result_path.stem}_replica_{idx}.db" 
-        for idx in range(GLOBAL_CONFIG.result_db_replica)
-        ]
-    app.state.result_db = ResultDatabaseReplicated(
-        db_replicate_paths,
-        buffer_size = GLOBAL_CONFIG.result_buffer_size
-        )
-    app.state.success_rate_ma = SuccessRateMA()
+    # db_replicate_paths = [
+    #     GLOBAL_CONFIG.result_path.parent / f"{GLOBAL_CONFIG.result_path.stem}_replica_{idx}.db" 
+    #     for idx in range(GLOBAL_CONFIG.result_db_replica)
+    #     ]
+    # app.state.result_db = ResultDatabaseReplicated(
+    #     db_replicate_paths,
+    #     buffer_size = GLOBAL_CONFIG.result_buffer_size
+    #     )
 
-    await app.state.result_db.init()
-    flush_task_ids = await app.state.result_db.periodic_flush_all()
+    # await app.state.result_db.init()
+    # flush_task_ids = await app.state.result_db.periodic_flush_all()
     yield
-    for task_id in flush_task_ids:
-        task_id.cancel()
-    with contextlib.suppress(asyncio.CancelledError):
-        await asyncio.gather(*flush_task_ids)
-    await app.state.result_db.flush_all()
+    # for task_id in flush_task_ids:
+    #     task_id.cancel()
+    # with contextlib.suppress(asyncio.CancelledError):
+    #     await asyncio.gather(*flush_task_ids)
+    # await app.state.result_db.flush_all()
     # await app.state.result_db.merge_to_single_db(GLOBAL_CONFIG.result_path, remove_source=True)
     print("Server is shutting down, flushed results to database.")
 
@@ -105,18 +92,24 @@ async def get_next(count: int = 1):
     records = await reader.get_next(count)
     parquet_stem = GLOBAL_CONFIG.data_path.stem
 
+    app.state.bar.update(len(records))
+    app.state.bar.set_postfix({
+        "CHUNK": parquet_stem[:12],
+        "MEM": f"{psutil.Process().memory_info().rss / 1024**2:.2f} MB",
+        })
+
     simplified_records = [{"sample_id": r["sample_id"], "chunk_id": parquet_stem, "url": r["url"]} for r in records]
 
     if not simplified_records:
         # exit for ochestrator to start a new index_node
         NO_MORE_RECORDS_FLAG = True
-        print("No more records to process, waiting for 120 seconds before shutdown...")
+        print("No more records to process, waiting for 10 seconds before shutdown...")
         # save a finish flag file to signal the orchestrator
         with open(GLOBAL_CONFIG.result_path.parent / (GLOBAL_CONFIG.result_path.stem + "_finished.flag"), "w") as f:
             f.write("finished")
         if not SHUTDOWN_SCHEDULED:
             SHUTDOWN_SCHEDULED = True
-            await asyncio.sleep(120)
+            await asyncio.sleep(10)
             print("Exiting...")
             os.kill(os.getpid(), signal.SIGTERM)
 
@@ -130,23 +123,23 @@ async def get_record(sample_id: str):
         return JSONResponse(content={"error": "Record not found"}, status_code=404)
     return JSONResponse(content=record)
 
-class ExecuteResultRequest(BaseModel):
-    results: list[ExecuteResult]
+# class ExecuteResultRequest(BaseModel):
+#     results: list[ExecuteResult]
 
-@app.post("/results")
-async def post_result(request: ExecuteResultRequest):
-    result_db: ResultDatabaseReplicated = app.state.result_db
-    res_len = len(request.results)
-    success_rate = sum(r.success for r in request.results) / res_len if res_len > 0 else 0.0
-    app.state.success_rate_ma.update(success_rate, res_len)
-    app.state.bar.update(res_len)
-    app.state.bar.set_postfix({
-        "CHUNK": request.results[0].chunk_id[:12] if res_len > 0 else "N/A",
-        "SUCCESS_RATE": f"{app.state.success_rate_ma.get():.2f}", 
-        "MEM": f"{psutil.Process().memory_info().rss / 1024**2:.2f} MB",
-        })
-    await result_db.save_results(request.results)
-    return JSONResponse(content={"status": "success"})
+# @app.post("/results")
+# async def post_result(request: ExecuteResultRequest):
+#     result_db: ResultDatabaseReplicated = app.state.result_db
+#     res_len = len(request.results)
+#     success_rate = sum(r.success for r in request.results) / res_len if res_len > 0 else 0.0
+#     app.state.success_rate_ma.update(success_rate, res_len)
+#     app.state.bar.update(res_len)
+#     app.state.bar.set_postfix({
+#         "CHUNK": request.results[0].chunk_id[:12] if res_len > 0 else "N/A",
+#         "SUCCESS_RATE": f"{app.state.success_rate_ma.get():.2f}", 
+#         "MEM": f"{psutil.Process().memory_info().rss / 1024**2:.2f} MB",
+#         })
+#     await result_db.save_results(request.results)
+#     return JSONResponse(content={"status": "success"})
 
 typer_app = typer.Typer()
 @typer_app.command()
