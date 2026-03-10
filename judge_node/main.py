@@ -22,11 +22,11 @@ from stateful_pool import SPool, SWorker
 from dataclasses import dataclass
 
 from fastapi.responses import JSONResponse, PlainTextResponse
-import typer
+import typer, rich
 
 class FormatWorker(SWorker):
-    def spawn(self):
-        ...
+    def spawn(self, preferred_batch_size=32):
+        self.preferred_batch_size = preferred_batch_size
 
     def execute(self, image_byte_list: list[bytes]) -> torch.Tensor:
         images = []
@@ -39,8 +39,13 @@ class FormatWorker(SWorker):
             img_tensor = transforms.ToTensor()(img)
             img_tensor = transform(img_tensor)
             tensors.append(img_tensor)
+        if len(tensors) < self.preferred_batch_size:
+            # pad with zeros
+            for _ in range(self.preferred_batch_size - len(tensors)):
+                tensors.append(torch.zeros_like(tensors[0]))
+
         batch = torch.stack(tensors, dim=0)  # (batch, C, H, W)
-        return batch
+        return batch.cpu()
 
 @dataclass
 class ModelSpawnConfig:
@@ -75,13 +80,14 @@ MODEL_PATH = "/workspace/limengxun/Code/d_crawler/data/VITL16-224"
 WEIGHTS_PATH = "/workspace/limengxun/Code/d_crawler/data/model_ViTL16_224_3.pth"
 POSITIVE_PROB_THRESHOLD = 0.4
 PREPROCESS_WORKER_RATIO = 4
+PREFERRED_BATCH_SIZE = 32
 PREPROCESS_POOL = SPool(FormatWorker, queue_size = 100)
 POOL = SPool(ModelWorker, queue_size = 100)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     print("Loading model...")
-    asyncio.gather(*[
+    await asyncio.gather(*[
         POOL.async_spawn(
             ModelSpawnConfig(
                 gpu_id=i,
@@ -94,7 +100,7 @@ async def lifespan(app: FastAPI):
     print("Model loaded.")
     _preprocess_workers = torch.cuda.device_count() * PREPROCESS_WORKER_RATIO
     print(f"Spawning {_preprocess_workers} preprocess workers...")
-    asyncio.gather(*[ PREPROCESS_POOL.async_spawn() for _ in range(_preprocess_workers) ])
+    await asyncio.gather(*[ PREPROCESS_POOL.async_spawn(PREFERRED_BATCH_SIZE) for _ in range(_preprocess_workers) ])
     print("Preprocess workers spawned.")
 
     yield
@@ -102,13 +108,15 @@ async def lifespan(app: FastAPI):
     torch.cuda.empty_cache()
 
 app = FastAPI(lifespan=lifespan)
-
 @app.middleware("http")
-async def log_time(req: Request, call_next):
+async def access_log(request: Request, call_next):
     start_time = time.perf_counter()
-    response = await call_next(req)
+    response = await call_next(request)
+    if response.status_code != 200:
+        rich.print(f"Request: {request.method} {request.url} ({response.status_code})" )
     end_time = time.perf_counter()
-    print("Response time: ", end_time - start_time)
+    url_no_query = str(request.url).split("?")[0]
+    rich.print(f"[{request.method} {url_no_query}] {end_time - start_time:.4f} seconds")
     return response
 
 class ViTL16_224(ViTForImageClassification):
@@ -123,6 +131,11 @@ class ViTL16_224(ViTForImageClassification):
         return logits
 
 def load_model(device=torch.device("cuda"), model_path=MODEL_PATH, weights_path=WEIGHTS_PATH) -> ViTL16_224:
+    # https://docs.pytorch.org/TensorRT/user_guide/runtime.html#multi-device-safe-mode
+    import torch_tensorrt
+    torch.cuda.set_device(device)
+    torch_tensorrt.runtime.set_multi_device_safe_mode(True)
+
     model = ViTL16_224.from_pretrained(model_path, ignore_mismatched_sizes=True)
     model.classifier = nn.Linear(model.classifier.in_features, 1)
     state_dict = torch.load(weights_path, map_location=device, weights_only=True)
@@ -133,9 +146,13 @@ def load_model(device=torch.device("cuda"), model_path=MODEL_PATH, weights_path=
     print(f"Using {device} for inference.")
     model = model.to(device)     # type: ignore
     model.eval()
-    print("Compiling model... (首次加载需 10-30 秒)")
-    model = torch.compile(model, mode="default")
+    print("Compiling model...")
+    model = torch.compile(model, backend="torch_tensorrt")
     print("Model compiled!")
+    # warm up
+    dummy_input = torch.randn(32, 3, 224, 224).to(device)
+    with torch.no_grad():
+        model(dummy_input)
     return model    # type: ignore
 
 
@@ -162,7 +179,9 @@ async def entrypoint(
         start += l
     batch = await PREPROCESS_POOL.async_execute(image_bytes_list)
     results = await POOL.async_execute(batch)
-    print(f"Processed batch of {len(image_bytes_list)} images.")
+    if len(image_bytes_list) < PREFERRED_BATCH_SIZE:
+        rich.print(f"Warning: received batch of size {len(image_bytes_list)}, which is smaller than preferred batch size {PREFERRED_BATCH_SIZE}. This may lead to suboptimal performance.")
+        results = results[:len(image_bytes_list)]
     return JSONResponse(content = results)
 
 @app.get("/status")
@@ -175,20 +194,24 @@ typer_app = typer.Typer()
 def main(
     host: str = typer.Option("localhost", envvar="JUDGE_HOST", help="Host to listen on"),
     port: int = typer.Option(8001, envvar="JUDGE_PORT", help="Port to listen on"),
+    batch_size: int = typer.Option(PREFERRED_BATCH_SIZE, envvar="BATCH_SIZE", help="Preferred batch size for processing"),
     model_path: str = typer.Option(MODEL_PATH, envvar="MODEL_PATH", help="Path to the ViT model"),
     weights_path: str = typer.Option(WEIGHTS_PATH, envvar="WEIGHTS_PATH", help="Path to the model weights"),
 ):
-    global MODEL_PATH, WEIGHTS_PATH, POSITIVE_PROB_THRESHOLD
+    global MODEL_PATH, WEIGHTS_PATH, POSITIVE_PROB_THRESHOLD, PREFERRED_BATCH_SIZE
     MODEL_PATH = model_path
     WEIGHTS_PATH = weights_path
+    PREFERRED_BATCH_SIZE = batch_size
 
     print("============ Using Config ============")
     print(f"Model path: {MODEL_PATH}")
     print(f"Weights path: {WEIGHTS_PATH}")
     print(f"Positive probability threshold: {POSITIVE_PROB_THRESHOLD}")
+    print(f"Preferred batch size: {PREFERRED_BATCH_SIZE}")
     print("====================================")
 
-    uvicorn.run(app, host=host, port=port)
+    # disable uvicorn logs
+    uvicorn.run(app, host=host, port=port, access_log=False)
 
 if __name__ == "__main__":
     typer_app()
