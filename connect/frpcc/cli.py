@@ -3,10 +3,12 @@ from __future__ import annotations
 from datetime import datetime, timezone
 import ipaddress
 from pathlib import Path
+import re
 from typing import Optional
 
 import typer
 from rich.console import Console
+from rich.markup import escape
 from rich.table import Table
 
 from .config import (
@@ -249,6 +251,20 @@ def add(node_id: str = typer.Argument(..., help="Node id"), ip: str = typer.Argu
 
     console.print(f"[green]Saved node[/green] id={node_id} ip={ip}")
 
+@app.command()
+def remove(node_id: str = typer.Argument(..., help="Node id")) -> None:
+    """Remove one node from frpcc.json."""
+    node_id = _validate_id(node_id)
+    state = _load_state_or_exit()
+
+    if node_id not in state.nodes:
+        raise typer.BadParameter(f"Unknown node id: {node_id}")
+
+    state.nodes.pop(node_id, None)
+    state.runtime.pop(node_id, None)
+    save_state(state)
+
+    console.print(f"[green]Removed node[/green] id={node_id}")
 
 @app.command("up")
 def up_one(node_id: str = typer.Argument(..., help="Node id")) -> None:
@@ -316,6 +332,12 @@ def down_all() -> None:
     console.print(f"[green]Stopped {stopped} node(s)[/green]")
 
 
+def _clean_log_line(line: str) -> str:
+    # Remove ANSI escape codes
+    ansi_escape = re.compile(r'\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])')
+    return ansi_escape.sub('', line).strip()
+
+
 @app.command()
 def status(node_id: Optional[str] = typer.Argument(None, help="Optional node id")) -> None:
     """Show status for one node or all nodes."""
@@ -328,19 +350,44 @@ def status(node_id: Optional[str] = typer.Argument(None, help="Optional node id"
     table.add_column("state")
     table.add_column("pid")
     table.add_column("uptime")
-    table.add_column("log")
+    # table.add_column("log")
+    table.add_column("last log")
 
     for nid in ids:
         node = state.nodes.get(nid)
         if not node:
-            table.add_row(nid, "-", "unknown", "-", "-", "-")
+            table.add_row(nid, "-", "unknown", "-", "-", "-", "-")
             continue
 
         rt = state.runtime.get(nid)
+        log_path = Path(rt.log_path) if rt else (LOG_DIR / f"{nid}.log")
+        lines = tail_lines(log_path, 20)
+        last_log = "-"
+
+        # calculate terminal-appropriate log length with ANSI codes removed
+        def get_last_col_len() -> int:
+            max_node_id = max((len(n.id) for n in state.nodes.values()), default=10)
+            max_ip = max((len(n.ip) for n in state.nodes.values()), default=15)
+            max_status = len("running")
+            max_pid = len(str(max((rt.pid for rt in state.runtime.values()), default=0)))
+            max_uptime = len("00:00:00")
+            used = max_node_id + max_ip + max_status + max_pid + max_uptime + 20
+            return console.width - used - 1
+
+        term_len_aval = get_last_col_len()
+        for line in reversed(lines):
+            cleaned = _clean_log_line(line)
+            if cleaned:
+                # Truncate very long lines for display
+                if len(cleaned) > term_len_aval:
+                    cleaned = cleaned[:term_len_aval-3] + "..."
+                last_log = escape(cleaned)
+                break
+
         if rt and _is_node_running(nid, state):
-            table.add_row(nid, node.ip, "running", str(rt.pid), _utc_age(rt.started_at), rt.log_path)
+            table.add_row(nid, node.ip, "running", str(rt.pid), _utc_age(rt.started_at), last_log)
         else:
-            table.add_row(nid, node.ip, "stopped", "-", "-", str((LOG_DIR / f"{nid}.log")))
+            table.add_row(nid, node.ip, "stopped", "-", "-", last_log)
 
     console.print(table)
 
