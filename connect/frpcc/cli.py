@@ -266,8 +266,8 @@ def remove(node_id: str = typer.Argument(..., help="Node id")) -> None:
 
     console.print(f"[green]Removed node[/green] id={node_id}")
 
-@app.command("up")
-def up_one(node_id: str = typer.Argument(..., help="Node id")) -> None:
+@app.command("start")
+def start_one(node_id: str = typer.Argument(..., help="Node id")) -> None:
     """Start frpc for one node in background."""
     _require_assets()
     node_id = _validate_id(node_id)
@@ -283,8 +283,8 @@ def up_one(node_id: str = typer.Argument(..., help="Node id")) -> None:
         console.print(f"[green]Started[/green] id={node_id} pid={rt.pid} log={rt.log_path}")
 
 
-@app.command("up-all")
-def up_all() -> None:
+@app.command("start-all")
+def start_all() -> None:
     """Start frpc for all nodes in background."""
     _require_assets()
     state = _load_state_or_exit()
@@ -302,8 +302,8 @@ def up_all() -> None:
     console.print(f"[green]Started {started} node(s)[/green]")
 
 
-@app.command("down")
-def down_one(node_id: str = typer.Argument(..., help="Node id")) -> None:
+@app.command("stop")
+def stop_one(node_id: str = typer.Argument(..., help="Node id")) -> None:
     """Stop one running frpc connection."""
     node_id = _validate_id(node_id)
     state = _load_state_or_exit()
@@ -315,8 +315,8 @@ def down_one(node_id: str = typer.Argument(..., help="Node id")) -> None:
         console.print(f"[yellow]No running process tracked for[/yellow] id={node_id}")
 
 
-@app.command("down-all")
-def down_all() -> None:
+@app.command("stop-all")
+def stop_all() -> None:
     """Stop all running frpc connections."""
     state = _load_state_or_exit()
     if not state.runtime:
@@ -330,6 +330,23 @@ def down_all() -> None:
 
     save_state(state)
     console.print(f"[green]Stopped {stopped} node(s)[/green]")
+
+@app.command("restart")
+def restart_one(node_id: str = typer.Argument(..., help="Node id")) -> None:
+    """Restart one node."""
+    _require_assets()
+    node_id = _validate_id(node_id)
+    state = _load_state_or_exit()
+
+    if node_id not in state.nodes:
+        raise typer.BadParameter(f"Unknown node id: {node_id}")
+
+    _stop_node(node_id, state)
+    changed = _start_node(node_id, state)
+    if changed:
+        save_state(state)
+        rt = state.runtime[node_id]
+        console.print(f"[green]Restarted[/green] id={node_id} pid={rt.pid} log={rt.log_path}")
 
 
 def _clean_log_line(line: str) -> str:

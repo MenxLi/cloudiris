@@ -37,7 +37,7 @@ pub struct GlobalConfig {
 impl Default for GlobalConfig {
     fn default() -> Self {
         Self {
-            n_index_workers: 1,
+            n_index_workers: 2,
             index_service_url: "http://localhost:8000".to_string(),
             index_batch_size: 64,
             index_idle_sleep_secs: 0.1,
