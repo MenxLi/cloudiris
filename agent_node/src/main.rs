@@ -4,6 +4,7 @@ mod lfss_client;
 mod protocol;
 mod service_client;
 
+use async_channel::{Receiver, Sender, bounded};
 use crate::config::{GlobalConfig, load_config};
 use crate::image_fetcher::{fetch_image, image_extension_from_mime};
 use crate::lfss_client::LfssClient;
@@ -11,11 +12,7 @@ use crate::protocol::{ExecuteResult, ImageData, ImageRecordSimple};
 use crate::service_client::{IndexClient, JournalClient, JudgeClient};
 use clap::Parser;
 use reqwest::{Client, redirect::Policy};
-use std::sync::{
-    Arc,
-    atomic::{AtomicU64, Ordering},
-};
-use tokio::sync::{Mutex, mpsc};
+use std::sync::Arc;
 use tokio::time::{Duration, Instant, sleep, timeout};
 use tracing::{error, info, warn};
 
@@ -40,22 +37,17 @@ struct Args {
 
 #[derive(Clone)]
 struct GlobalState {
-    image_record_tx: mpsc::Sender<ImageRecordSimple>,
-    image_record_rx: Arc<Mutex<mpsc::Receiver<ImageRecordSimple>>>,
+    image_record_tx: Sender<ImageRecordSimple>,
+    image_record_rx: Receiver<ImageRecordSimple>,
 
-    result_pending_tx: mpsc::Sender<ExecuteResult>,
-    result_pending_rx: Arc<Mutex<mpsc::Receiver<ExecuteResult>>>,
+    result_pending_tx: Sender<ExecuteResult>,
+    result_pending_rx: Receiver<ExecuteResult>,
 
-    judge_pending_tx: mpsc::Sender<FetchResultWithImage>,
-    judge_pending_rx: Arc<Mutex<mpsc::Receiver<FetchResultWithImage>>>,
+    judge_pending_tx: Sender<FetchResultWithImage>,
+    judge_pending_rx: Receiver<FetchResultWithImage>,
 
-    lfss_upload_tx: mpsc::Sender<FetchResultWithImage>,
-    lfss_upload_rx: Arc<Mutex<mpsc::Receiver<FetchResultWithImage>>>,
-
-    image_record_len: Arc<AtomicU64>,
-    result_pending_len: Arc<AtomicU64>,
-    judge_pending_len: Arc<AtomicU64>,
-    lfss_upload_len: Arc<AtomicU64>,
+    lfss_upload_tx: Sender<FetchResultWithImage>,
+    lfss_upload_rx: Receiver<FetchResultWithImage>,
 
     image_record_cap: usize,
     result_pending_cap: usize,
@@ -64,24 +56,20 @@ struct GlobalState {
 }
 
 fn build_state(config: &GlobalConfig) -> GlobalState {
-    let (image_record_tx, image_record_rx) = mpsc::channel(config.image_record_queue_size);
-    let (result_pending_tx, result_pending_rx) = mpsc::channel(config.result_pending_queue_size);
-    let (judge_pending_tx, judge_pending_rx) = mpsc::channel(config.judge_pending_queue_size);
-    let (lfss_upload_tx, lfss_upload_rx) = mpsc::channel(config.lfss_upload_queue_size);
+    let (image_record_tx, image_record_rx) = bounded(config.image_record_queue_size);
+    let (result_pending_tx, result_pending_rx) = bounded(config.result_pending_queue_size);
+    let (judge_pending_tx, judge_pending_rx) = bounded(config.judge_pending_queue_size);
+    let (lfss_upload_tx, lfss_upload_rx) = bounded(config.lfss_upload_queue_size);
 
     GlobalState {
         image_record_tx,
-        image_record_rx: Arc::new(Mutex::new(image_record_rx)),
+        image_record_rx,
         result_pending_tx,
-        result_pending_rx: Arc::new(Mutex::new(result_pending_rx)),
+        result_pending_rx,
         judge_pending_tx,
-        judge_pending_rx: Arc::new(Mutex::new(judge_pending_rx)),
+        judge_pending_rx,
         lfss_upload_tx,
-        lfss_upload_rx: Arc::new(Mutex::new(lfss_upload_rx)),
-        image_record_len: Arc::new(AtomicU64::new(0)),
-        result_pending_len: Arc::new(AtomicU64::new(0)),
-        judge_pending_len: Arc::new(AtomicU64::new(0)),
-        lfss_upload_len: Arc::new(AtomicU64::new(0)),
+        lfss_upload_rx,
         image_record_cap: config.image_record_queue_size,
         result_pending_cap: config.result_pending_queue_size,
         judge_pending_cap: config.judge_pending_queue_size,
@@ -90,15 +78,11 @@ fn build_state(config: &GlobalConfig) -> GlobalState {
 }
 
 impl GlobalState {
-    fn queue_len(len: &AtomicU64) -> usize {
-        len.load(Ordering::Relaxed) as usize
-    }
-
     fn print_queue_capacity(&self) {
-        let q1 = Self::queue_len(&self.image_record_len);
-        let q2 = Self::queue_len(&self.result_pending_len);
-        let q3 = Self::queue_len(&self.judge_pending_len);
-        let q4 = Self::queue_len(&self.lfss_upload_len);
+        let q1 = self.image_record_rx.len();
+        let q2 = self.result_pending_rx.len();
+        let q3 = self.judge_pending_rx.len();
+        let q4 = self.lfss_upload_rx.len();
         info!(
             img = format!(
                 "{q1}/{} ({:.1}%)",
@@ -146,34 +130,22 @@ fn backoff_secs(mut n_failed: u32) -> u64 {
     secs.min(60)
 }
 
-async fn queue_send<T>(tx: &mpsc::Sender<T>, len: &AtomicU64, value: T) -> anyhow::Result<()> {
+async fn queue_send<T>(tx: &Sender<T>, value: T) -> anyhow::Result<()> {
     tx.send(value)
         .await
         .map_err(|_| anyhow::anyhow!("channel send failed"))?;
-    len.fetch_add(1, Ordering::Relaxed);
     Ok(())
 }
 
-async fn queue_recv<T>(rx: &Arc<Mutex<mpsc::Receiver<T>>>, len: &AtomicU64) -> Option<T> {
-    let mut guard = rx.lock().await;
-    let item = guard.recv().await;
-    if item.is_some() {
-        len.fetch_sub(1, Ordering::Relaxed);
-    }
-    item
+async fn queue_recv<T>(rx: &Receiver<T>) -> Option<T> {
+    rx.recv().await.ok()
 }
 
 async fn queue_recv_timeout<T>(
-    rx: &Arc<Mutex<mpsc::Receiver<T>>>,
-    len: &AtomicU64,
+    rx: &Receiver<T>,
     wait: Duration,
 ) -> Option<T> {
-    let mut guard = rx.lock().await;
-    let item = timeout(wait, guard.recv()).await.ok().flatten();
-    if item.is_some() {
-        len.fetch_sub(1, Ordering::Relaxed);
-    }
-    item
+    timeout(wait, rx.recv()).await.ok().and_then(Result::ok)
 }
 
 async fn index_task(client: Client, state: GlobalState, config: Arc<GlobalConfig>) {
@@ -189,7 +161,7 @@ async fn index_task(client: Client, state: GlobalState, config: Arc<GlobalConfig
     loop {
         let free_slots = state
             .image_record_cap
-            .saturating_sub(GlobalState::queue_len(&state.image_record_len));
+            .saturating_sub(state.image_record_rx.len());
         if free_slots <= config.index_batch_size / 2 {
             sleep(Duration::from_secs_f64(config.index_idle_sleep_secs)).await;
             continue;
@@ -199,13 +171,10 @@ async fn index_task(client: Client, state: GlobalState, config: Arc<GlobalConfig
         match index_client.get_next(fetch_count).await {
             Ok(records) => {
                 for record in records {
-                    if let Err(err) =
-                        queue_send(&state.image_record_tx, &state.image_record_len, record).await
-                    {
+                    if let Err(err) = queue_send(&state.image_record_tx, record).await {
                         warn!(error = %err, "image record queue closed");
                         return;
                     }
-                    tokio::task::yield_now().await;
                 }
                 n_failed = 0;
             }
@@ -226,32 +195,20 @@ async fn fetch_task(client: Client, state: GlobalState, config: Arc<GlobalConfig
     let mut prev_print = Instant::now();
 
     loop {
-        let Some(record) = queue_recv(&state.image_record_rx, &state.image_record_len).await else {
+        let Some(record) = queue_recv(&state.image_record_rx).await else {
             warn!("image record queue closed");
             return;
         };
 
         let (exec_res, img_data) = fetch_image(&client, &record).await;
         if let Some(img) = img_data {
-            if let Err(err) = queue_send(
-                &state.judge_pending_tx,
-                &state.judge_pending_len,
-                (exec_res, img),
-            )
-            .await
-            {
+            if let Err(err) = queue_send(&state.judge_pending_tx, (exec_res, img)).await {
                 warn!(error = %err, "judge pending queue closed");
                 return;
             }
             success_rate = alpha * success_rate + (1.0 - alpha);
         } else {
-            if let Err(err) = queue_send(
-                &state.result_pending_tx,
-                &state.result_pending_len,
-                exec_res,
-            )
-            .await
-            {
+            if let Err(err) = queue_send(&state.result_pending_tx, exec_res).await {
                 warn!(error = %err, "result pending queue closed");
                 return;
             }
@@ -269,7 +226,6 @@ async fn fetch_task(client: Client, state: GlobalState, config: Arc<GlobalConfig
             );
             next_print = config.fetch_stats_interval.max(1) as i64;
         }
-        tokio::task::yield_now().await;
     }
 }
 
@@ -293,7 +249,6 @@ async fn result_upload_task(client: Client, state: GlobalState, config: Arc<Glob
         if batch.len() < config.result_upload_batch_size {
             if let Some(item) = queue_recv_timeout(
                 &state.result_pending_rx,
-                &state.result_pending_len,
                 Duration::from_secs_f64(config.result_upload_wait_timeout_secs),
             )
             .await
@@ -349,7 +304,6 @@ async fn judge_task(client: Client, state: GlobalState, config: Arc<GlobalConfig
         if batch.len() < config.judge_batch_size {
             if let Some(item) = queue_recv_timeout(
                 &state.judge_pending_rx,
-                &state.judge_pending_len,
                 Duration::from_secs_f64(config.judge_wait_timeout_secs),
             )
             .await
@@ -385,19 +339,9 @@ async fn judge_task(client: Client, state: GlobalState, config: Arc<GlobalConfig
 
                 for ((exec_res, img_data), is_valid) in batch.drain(..).zip(classifications) {
                     let send_res = if !is_valid {
-                        queue_send(
-                            &state.result_pending_tx,
-                            &state.result_pending_len,
-                            exec_res,
-                        )
-                        .await
+                        queue_send(&state.result_pending_tx, exec_res).await
                     } else {
-                        queue_send(
-                            &state.lfss_upload_tx,
-                            &state.lfss_upload_len,
-                            (exec_res, img_data),
-                        )
-                        .await
+                        queue_send(&state.lfss_upload_tx, (exec_res, img_data)).await
                     };
 
                     if let Err(err) = send_res {
@@ -457,9 +401,7 @@ async fn lfss_upload_task(client: Client, state: GlobalState, config: Arc<Global
 
     let mut n_failed = 0u32;
     loop {
-        let Some((exec_res, img_data)) =
-            queue_recv(&state.lfss_upload_rx, &state.lfss_upload_len).await
-        else {
+        let Some((exec_res, img_data)) = queue_recv(&state.lfss_upload_rx).await else {
             warn!("lfss upload queue closed");
             return;
         };

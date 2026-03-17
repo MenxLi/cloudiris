@@ -86,7 +86,9 @@ async def log_non_200_responses(request: Request, call_next):
 async def get_next(count: int = 1):
     global NO_MORE_RECORDS_FLAG, SHUTDOWN_SCHEDULED
     if NO_MORE_RECORDS_FLAG:
-        return JSONResponse(content=[])
+        # trigger exponential backoff for agents 
+        # to reduce load on the server when no more records are available
+        return JSONResponse(content=[], status_code=503)
 
     reader: ParquetReader = app.state.reader
     records = await reader.get_next(count)
