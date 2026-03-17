@@ -134,7 +134,7 @@ def load_model(device=torch.device("cuda"), model_path=MODEL_PATH, weights_path=
     # https://docs.pytorch.org/TensorRT/user_guide/runtime.html#multi-device-safe-mode
     import torch_tensorrt
     torch.cuda.set_device(device)
-    torch_tensorrt.runtime.set_multi_device_safe_mode(True)
+    torch_tensorrt.runtime.set_multi_device_safe_mode(True)     # type: ignore
 
     model = ViTL16_224.from_pretrained(model_path, ignore_mismatched_sizes=True)
     model.classifier = nn.Linear(model.classifier.in_features, 1)
@@ -177,7 +177,12 @@ async def entrypoint(
     for l in length_sp:
         image_bytes_list.append(body[start:start+l])
         start += l
-    batch = await PREPROCESS_POOL.async_execute(image_bytes_list)
+    try:
+        batch = await PREPROCESS_POOL.async_execute(image_bytes_list)
+    except Exception as e:
+        rich.print(f"Warning: failed to preprocess batch with error {e}. This may be caused by corrupted image data. Returning all False for this batch.")
+        return JSONResponse(content=[False] * len(image_bytes_list))
+
     results = await POOL.async_execute(batch)
     if len(image_bytes_list) < PREFERRED_BATCH_SIZE:
         rich.print(f"Warning: received batch of size {len(image_bytes_list)}, which is smaller than preferred batch size {PREFERRED_BATCH_SIZE}. This may lead to suboptimal performance.")

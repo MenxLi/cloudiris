@@ -4,5 +4,4 @@ dask
 tqdm
 pyarrow
 psutil
-aiosqlite
 pandas

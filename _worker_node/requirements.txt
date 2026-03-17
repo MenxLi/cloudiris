@@ -1,5 +1,0 @@
-lfss
-tqdm
-httpx
-pillow
-rich

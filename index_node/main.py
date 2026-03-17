@@ -12,9 +12,6 @@ from tqdm import tqdm
 import rich
 
 from .parquet_lib import ParquetReader
-# import contextlib
-# from pydantic import BaseModel
-# from .result_db import ResultDatabaseReplicated, ExecuteResult
 
 @dataclass
 class Config:
@@ -49,24 +46,8 @@ async def lifespan(app: FastAPI):
 
     app.state.bar = bar
     app.state.reader = reader
-    # db_replicate_paths = [
-    #     GLOBAL_CONFIG.result_path.parent / f"{GLOBAL_CONFIG.result_path.stem}_replica_{idx}.db" 
-    #     for idx in range(GLOBAL_CONFIG.result_db_replica)
-    #     ]
-    # app.state.result_db = ResultDatabaseReplicated(
-    #     db_replicate_paths,
-    #     buffer_size = GLOBAL_CONFIG.result_buffer_size
-    #     )
 
-    # await app.state.result_db.init()
-    # flush_task_ids = await app.state.result_db.periodic_flush_all()
     yield
-    # for task_id in flush_task_ids:
-    #     task_id.cancel()
-    # with contextlib.suppress(asyncio.CancelledError):
-    #     await asyncio.gather(*flush_task_ids)
-    # await app.state.result_db.flush_all()
-    # await app.state.result_db.merge_to_single_db(GLOBAL_CONFIG.result_path, remove_source=True)
     print("Server is shutting down, flushed results to database.")
 
 app = FastAPI(
@@ -125,31 +106,13 @@ async def get_record(sample_id: str):
         return JSONResponse(content={"error": "Record not found"}, status_code=404)
     return JSONResponse(content=record)
 
-# class ExecuteResultRequest(BaseModel):
-#     results: list[ExecuteResult]
-
-# @app.post("/results")
-# async def post_result(request: ExecuteResultRequest):
-#     result_db: ResultDatabaseReplicated = app.state.result_db
-#     res_len = len(request.results)
-#     success_rate = sum(r.success for r in request.results) / res_len if res_len > 0 else 0.0
-#     app.state.success_rate_ma.update(success_rate, res_len)
-#     app.state.bar.update(res_len)
-#     app.state.bar.set_postfix({
-#         "CHUNK": request.results[0].chunk_id[:12] if res_len > 0 else "N/A",
-#         "SUCCESS_RATE": f"{app.state.success_rate_ma.get():.2f}", 
-#         "MEM": f"{psutil.Process().memory_info().rss / 1024**2:.2f} MB",
-#         })
-#     await result_db.save_results(request.results)
-#     return JSONResponse(content={"status": "success"})
-
 typer_app = typer.Typer()
 @typer_app.command()
 def main(
     host: str = "localhost",
     port: int = 8000,
-    data_path: Path = Path("/workspace/limengxun-remote/laion-2b-multi/part-00001-fc82da14-99c9-4ff6-ab6a-ac853ac82819-c000.snappy.parquet"),
-    result_path: Path = Path("./data/results.db"),
+    data_path: Path = Path("./part-00001-fc82da14-99c9-4ff6-ab6a-ac853ac82819-c000.snappy.parquet"),
+    result_path: Path = Path("./data/results"),
     result_buffer_size: int = 10000,
     start_from: float = 0.0,
 ):
