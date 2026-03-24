@@ -1,0 +1,3 @@
+[submodule "sqlog"]
+	path = sqlog
+	url = git@github.com:MenxLi/sqlog.git
