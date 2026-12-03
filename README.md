@@ -14,7 +14,9 @@ It filters the image from the [LAION-5B](https://laion.ai/blog/laion-5b/) datase
 - Log node: Collect and store logs from agent nodes, using the [Sqlog](https://github.com/MenxLi/sqlog)
 - Storage node: Handles the storage of filtered images, using the [LFSS](https://github.com/MenxLi/lfss) system (In essence, it can be replaced by any object storage system, e.g. AWS S3, Alibaba Cloud OSS)
 
-It relies on the [FRP](https://github.com/fatedier/frp) for connecting the nodes and load balancing.
+At deployment, it relies on the [FRP](https://github.com/fatedier/frp) for connecting the nodes and load balancing.
+
+![arch](arch.png)
 
 Ideally, the system can be scaled horizontally by adding more agent nodes and judge nodes. 
 In our setup, we use ~20 low-bandwidth agent nodes and 2 judge nodes to achieve ~2000 images processed per second.
